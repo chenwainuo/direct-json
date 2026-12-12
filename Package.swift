@@ -17,7 +17,6 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-syntax", "604.0.0"..<"700.0.0"),
-        .package(url: "https://github.com/swiftlang/swift-serialization.git", branch: "main"),
     ],
     targets: [
         .macro(
@@ -40,14 +39,6 @@ let package = Package(
                 .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
                 .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
                 .product(name: "SwiftSyntaxMacrosGenericTestSupport", package: "swift-syntax"),
-            ]
-        ),
-        .executableTarget(
-            name: "DirectJSONBenchmark",
-            dependencies: [
-                "DirectJSON",
-                .product(name: "Serialization", package: "swift-serialization"),
-                .product(name: "SerializationJSON", package: "swift-serialization"),
             ]
         ),
     ]

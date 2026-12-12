@@ -85,9 +85,9 @@ The table below reports decode throughput (`MB/s`), allocated Swift `ContiguousA
 swift test
 
 # Run the Release Swift benchmark
-swift run -c release DirectJSONBenchmark
+swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark
 
 # Compare against Rust sonic-rs on identical fixtures
-./.build/out/Products/Release/DirectJSONBenchmark --dump-fixtures Benchmarks/fixtures
+swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark --dump-fixtures Benchmarks/fixtures
 cargo run --manifest-path Benchmarks/SonicRSBench/Cargo.toml --release -- Benchmarks/fixtures
 ```

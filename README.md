@@ -26,7 +26,7 @@ Instead of building an intermediate AST or dispatching through runtime `CodingKe
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/kemchenj/direct-json.git", branch: "main"),
+    .package(url: "https://github.com/kemchenj/direct-json.git", from: "0.1.0"),
 ]
 ```
 

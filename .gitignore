@@ -1,5 +1,8 @@
 .build/
 .swiftpm/
+Package.resolved
+Benchmarks/SwiftBench/.build/
+Benchmarks/SwiftBench/.swiftpm/
 Benchmarks/fixtures/
 Benchmarks/SonicRSBench/target/
 *.xcodeproj

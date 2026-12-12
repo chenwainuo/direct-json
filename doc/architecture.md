@@ -63,8 +63,8 @@ See [Trade-offs & Limitations](../README.md#trade-offs--limitations) for the ful
 Sources/
   DirectJSON/                  # Runtime: NEON SIMD parser/writer, Eisel-Lemire/Ryū, protocols & conformances
   DirectJSONMacros/            # SwiftSyntax macros: Radix Trie dispatch, SWAR matchers, size estimation
-  DirectJSONBenchmark/         # Release benchmark harness vs Codable and swift-serialization
 Benchmarks/
+  SwiftBench/                  # Release benchmark harness vs Codable and swift-serialization
   SonicRSBench/                # Same-machine Rust sonic-rs benchmark companion
 Tests/
   DirectJSONTests/             # Swift Testing suite & RFC 8259 conformance tests
