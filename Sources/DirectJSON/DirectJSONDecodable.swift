@@ -131,6 +131,8 @@ public enum DirectJSONArrayAllocationStrategy: UInt8, Sendable, Equatable {
 public struct DirectJSONDecoder: Sendable {
     public struct Configuration: Sendable {
         public var maxDepth: Int
+        /// Enables 64-byte NEON bitmask fast skipping when skipping unknown fields, `skipValue()`,
+        /// and `advanceToPath()`. Decoded `RawJSON` / `RawJSONSlice` values always remain strictly validated.
         public var fastSkipUnknownValues: Bool
         public var arrayAllocationStrategy: DirectJSONArrayAllocationStrategy
         public var stringInterning: Bool

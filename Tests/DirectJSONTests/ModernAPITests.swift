@@ -155,6 +155,43 @@ struct RawSliceEnvelope: Equatable {
     let payload: RawJSONSlice
 }
 
+@DirectJSON
+struct KeywordModel: Equatable {
+    let `default`: Bool
+    let `class`: String
+    var `return`: Int = 7
+}
+
+@DirectJSON
+enum KeywordEnum: Equatable {
+    case `default`
+    case `switch`(`case`: Int, `let`: String?)
+}
+
+@DirectJSON
+struct OptionalInitLetAndDataSizeModel: Equatable {
+    @JSONDate(.iso8601)
+    let createdAt: Date? = nil
+    @JSONData(.base64)
+    let emptyBlob: Data? = nil
+    @JSONData(.base64)
+    let payload: Data
+}
+
+@DirectJSON
+enum QualifiedIntEnum: Swift.Int, Equatable {
+    case one = 1
+    case two = 2
+}
+
+@DirectJSON
+struct RawAndControlKeyModel: Equatable {
+    @JSONKey(#"a\#nb"#)
+    let rawNewlineKey: Int
+    @JSONKey("k\0v")
+    let nulKey: String
+}
+
 @Suite
 struct ModernAPITests {
     private let decoder = DirectJSONDecoder()
@@ -480,6 +517,73 @@ struct ModernAPITests {
             if case .unknownKey = err {} else {
                 Issue.record("Expected unknownKey, got \(String(describing: err))")
             }
+        }
+    }
+
+    @Test
+    func regressionEdgeCasesAndDiagnostics() throws {
+        let enc = DirectJSONEncoder()
+
+        // 1. Backtick-escaped Swift keywords on struct properties & enum cases/params
+        let kwModel = KeywordModel(default: true, class: "A", return: 42)
+        let kwJSON = try enc.encodeToString(kwModel)
+        #expect(kwJSON == #"{"default":true,"class":"A","return":42}"#)
+        #expect(try decoder.decode(KeywordModel.self, from: kwJSON) == kwModel)
+        #expect(try decoder.decode(KeywordModel.self, from: #"{"class":"B","default":false}"#) == KeywordModel(default: false, class: "B", return: 7))
+
+        for kwCase in [KeywordEnum.default, .switch(case: 9, let: nil), .switch(case: 3, let: "ok")] {
+            let json = try enc.encodeToString(kwCase)
+            #expect(try decoder.decode(KeywordEnum.self, from: json) == kwCase)
+        }
+
+        // 2. Optional initialized `let` with @JSONDate/@JSONData and dynamic @JSONData size estimation
+        let optBlob = Data(repeating: 0xAB, count: 1500)
+        let optModel = OptionalInitLetAndDataSizeModel(payload: optBlob)
+        #expect(optModel._directJSONEstimatedSize > 2000)
+        let optJSON = try enc.encodeToString(optModel)
+        #expect(try decoder.decode(OptionalInitLetAndDataSizeModel.self, from: optJSON) == optModel)
+
+        // 3. Module-qualified numeric RawRepresentable enum (`Swift.Int`)
+        #expect(try enc.encodeToString(QualifiedIntEnum.two) == "2")
+        #expect(try decoder.decode(QualifiedIntEnum.self, from: "1") == .one)
+
+        // 4. Raw string `#`-escape key and NUL-byte key
+        let rkModel = RawAndControlKeyModel(rawNewlineKey: 11, nulKey: "yes")
+        let rkJSON = try enc.encodeToString(rkModel)
+        #expect(try decoder.decode(RawAndControlKeyModel.self, from: rkJSON) == rkModel)
+        #expect(throws: DirectJSONError.missingRequiredField(DirectJSONFieldName("k\0v"))) {
+            _ = try decoder.decode(RawAndControlKeyModel.self, from: #"{"a\nb":1}"#)
+        }
+
+        // 5. fastSkipUnknownValues: true must not bypass strict validation for RawJSON / RawJSONSlice
+        let fastDec = DirectJSONDecoder(configuration: .init(fastSkipUnknownValues: true))
+        #expect(throws: DirectJSONError.self) {
+            _ = try fastDec.decode(RawJSON.self, from: #"{]"#)
+        }
+        #expect(throws: DirectJSONError.self) {
+            try fastDec.withDecoded(RawJSONSlice.self, from: #"{]"#) { _ in }
+        }
+        let deepBad = String(repeating: "{", count: 70) + #""a":1"# + String(repeating: "]", count: 70)
+        #expect(throws: DirectJSONError.self) {
+            _ = try fastDec.decode(RawJSON.self, from: deepBad)
+        }
+
+        // 6. unknownKeys: .reject reports offset of opening '"' after leading whitespace
+        let unknownErr = #expect(throws: DirectJSONError.self) {
+            _ = try decoder.decode(StrictModel.self, from: #"{   "extra":1}"#)
+        }
+        #expect(unknownErr == .unknownKey(offset: 4))
+
+        // 7. DirectJSONDiagnostic aligns column & caret by characters on multi-byte UTF-8 lines
+        let utf8Bad = "{\n  \"文本\": trux\n}"
+        let utf8Err = #expect(throws: DirectJSONError.self) {
+            _ = try decoder.decode(JSONValue.self, from: utf8Bad)
+        }
+        if let utf8Err {
+            let diag = utf8Err.diagnostic(in: utf8Bad)
+            #expect(diag.line == 2)
+            #expect(diag.column == 9)
+            #expect(diag.snippet == "  \"文本\": trux\n        ^")
         }
     }
 }

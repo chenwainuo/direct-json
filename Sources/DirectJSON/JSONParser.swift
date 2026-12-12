@@ -529,7 +529,7 @@ public struct _DirectJSONParser: ~Copyable {
             try failEOF()
         }
         let start = cur
-        try skipValueFromLead(b)
+        try skipValueFromLead(b, allowFastSkip: false)
         return (start, start.distance(to: cur))
     }
 
@@ -2166,10 +2166,10 @@ public struct _DirectJSONParser: ~Copyable {
 
     @inlinable
     @inline(__always)
-    mutating func skipValueFromLead(_ b: UInt8) throws(DirectJSONError) {
+    mutating func skipValueFromLead(_ b: UInt8, allowFastSkip: Bool = true) throws(DirectJSONError) {
         switch b {
         case 0x7B, 0x5B: // '{', '['
-            if fastSkip {
+            if allowFastSkip && fastSkip {
                 try skipContainerSIMD(opening: b)
             } else {
                 try skipContainer(opening: b)
@@ -2264,7 +2264,7 @@ public struct _DirectJSONParser: ~Copyable {
                     allowEmpty = true
                     continue outer
                 } else {
-                    try skipValueFromLead(b)
+                    try skipValueFromLead(b, allowFastSkip: false)
                 }
             case 0x22:
                 try skipStringFromQuote()

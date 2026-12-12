@@ -23,10 +23,6 @@ func extractStaticString(from literal: StringLiteralExprSyntax) -> String? {
             return nil
         }
         let raw = textSegment.content.text
-        if poundCount > 0 {
-            result += raw
-            continue
-        }
         var idx = raw.startIndex
         while idx < raw.endIndex {
             let ch = raw[idx]
@@ -35,35 +31,41 @@ func extractStaticString(from literal: StringLiteralExprSyntax) -> String? {
                 idx = raw.index(after: idx)
                 continue
             }
-            let next = raw.index(after: idx)
-            guard next < raw.endIndex else {
-                result.append("\\")
-                break
+            var afterPounds = raw.index(after: idx)
+            var matchedPounds = 0
+            while matchedPounds < poundCount && afterPounds < raw.endIndex && raw[afterPounds] == "#" {
+                afterPounds = raw.index(after: afterPounds)
+                matchedPounds += 1
             }
-            switch raw[next] {
+            guard matchedPounds == poundCount, afterPounds < raw.endIndex else {
+                result.append("\\")
+                idx = raw.index(after: idx)
+                continue
+            }
+            switch raw[afterPounds] {
             case "\\":
                 result.append("\\")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "\"":
                 result.append("\"")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "'":
                 result.append("'")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "n":
                 result.append("\n")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "r":
                 result.append("\r")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "t":
                 result.append("\t")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "0":
                 result.append("\0")
-                idx = raw.index(after: next)
+                idx = raw.index(after: afterPounds)
             case "u":
-                let braceOpen = raw.index(after: next)
+                let braceOpen = raw.index(after: afterPounds)
                 if braceOpen < raw.endIndex, raw[braceOpen] == "{",
                    let braceClose = raw[raw.index(after: braceOpen)...].firstIndex(of: "}") {
                     let hex = String(raw[raw.index(after: braceOpen)..<braceClose])
@@ -74,11 +76,16 @@ func extractStaticString(from literal: StringLiteralExprSyntax) -> String? {
                     }
                 }
                 result.append("\\")
-                idx = next
+                idx = raw.index(after: idx)
             default:
-                result.append("\\")
-                result.append(raw[next])
-                idx = raw.index(after: next)
+                if poundCount == 0 {
+                    result.append("\\")
+                    result.append(raw[afterPounds])
+                    idx = raw.index(after: afterPounds)
+                } else {
+                    result.append("\\")
+                    idx = raw.index(after: idx)
+                }
             }
         }
     }
@@ -283,19 +290,17 @@ public struct DirectJSONMacro: ExtensionMacro {
         case nonOptionalWithDefault
         case optionalWithDefault
         case initializedLet
-
-        var isOptional: Bool {
-            self == .optionalNoDefault || self == .optionalWithDefault
-        }
     }
 
     private struct PropertyInfo {
         let swiftName: String
+        let varName: String
         let typeSyntax: String
         let primaryKey: String
         let primaryKeyBytes: [UInt8]
         let allKeys: [String]
         let storageKind: StorageKind
+        let isOptional: Bool
         let codingStrategy: CodingStrategy
     }
 
@@ -525,6 +530,13 @@ public struct DirectJSONMacro: ExtensionMacro {
         return words
     }
 
+    private static func stripBackticks(_ ident: String) -> String {
+        if ident.count >= 2 && ident.hasPrefix("`") && ident.hasSuffix("`") {
+            return String(ident.dropFirst().dropLast())
+        }
+        return ident
+    }
+
     private static func accessModifier(for modifiers: DeclModifierListSyntax) -> String {
         for modifier in modifiers {
             switch modifier.name.tokenKind {
@@ -675,6 +687,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                     continue
                 }
                 let swiftName = identPattern.identifier.text
+                let varName = stripBackticks(swiftName)
 
                 if attrs.isIgnored {
                     if hasInitializer {
@@ -703,7 +716,7 @@ public struct DirectJSONMacro: ExtensionMacro {
 
                 if isLet && hasInitializer {
                     hasInitializedLet = true
-                    let primaryKey = attrs.customPrimaryKey ?? convertKey(swiftName, strategy: options.keyStrategy)
+                    let primaryKey = attrs.customPrimaryKey ?? convertKey(varName, strategy: options.keyStrategy)
                     var allKeys: [String] = [primaryKey]
                     for alias in attrs.aliases where alias != primaryKey {
                         allKeys.append(alias)
@@ -731,6 +744,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                         }
                     }
                     let typeSyntax = binding.typeAnnotation?.type.trimmedDescription ?? ""
+                    let isOptional = binding.typeAnnotation.map { isSyntacticallyOptional($0.type) } ?? false
                     let codingStrategy: CodingStrategy
                     if let dateStrat = attrs.dateStrategy {
                         codingStrategy = .date(dateStrat)
@@ -744,11 +758,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                     properties.append(
                         PropertyInfo(
                             swiftName: swiftName,
+                            varName: varName,
                             typeSyntax: typeSyntax,
                             primaryKey: primaryKey,
                             primaryKeyBytes: Array(primaryKey.utf8),
                             allKeys: allKeys,
                             storageKind: .initializedLet,
+                            isOptional: isOptional,
                             codingStrategy: codingStrategy
                         )
                     )
@@ -768,7 +784,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                     continue
                 }
 
-                let primaryKey = attrs.customPrimaryKey ?? convertKey(swiftName, strategy: options.keyStrategy)
+                let primaryKey = attrs.customPrimaryKey ?? convertKey(varName, strategy: options.keyStrategy)
                 var allKeys: [String] = [primaryKey]
                 for alias in attrs.aliases where alias != primaryKey {
                     allKeys.append(alias)
@@ -820,11 +836,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                 properties.append(
                     PropertyInfo(
                         swiftName: swiftName,
+                        varName: varName,
                         typeSyntax: typeSyntax,
                         primaryKey: primaryKey,
                         primaryKeyBytes: Array(primaryKey.utf8),
                         allKeys: allKeys,
                         storageKind: storageKind,
+                        isOptional: isOptional,
                         codingStrategy: codingStrategy
                     )
                 )
@@ -926,9 +944,7 @@ public struct DirectJSONMacro: ExtensionMacro {
 
         if mode.requiresEscapable {
             let checkedProps = properties.filter {
-                if $0.storageKind == .initializedLet { return false }
-                if case .transform = $0.codingStrategy { return false }
-                return true
+                $0.storageKind != .initializedLet
             }
             if !checkedProps.isEmpty {
                 var checkLines: [String] = [
@@ -936,7 +952,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "    private static func _directJSONCheckEscapable() {",
                 ]
                 for prop in checkedProps {
-                    checkLines.append("        _DirectJSONRuntime.assertEscapable((\(prop.typeSyntax)).self)")
+                    if case .transform = prop.codingStrategy {
+                        checkLines.append("        let _esc_\(prop.varName) = _DirectJSONRuntime.assertTransformEscapable((\(prop.typeSyntax)).self)")
+                        checkLines.append("        _esc_\(prop.varName).verify()")
+                    } else {
+                        checkLines.append("        _DirectJSONRuntime.assertEscapable((\(prop.typeSyntax)).self)")
+                    }
                 }
                 checkLines.append("    }")
                 sections.append(checkLines.joined(separator: "\n"))
@@ -984,12 +1005,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                 staticFixedBytes += (strategy == .iso8601 ? 26 : 16)
             case .data:
                 staticFixedBytes += 64
+                propDynamicTerms.append("self.\(prop.swiftName)._directJSONEstimatedSize")
             case .transform:
                 staticFixedBytes += 32
             }
 
             chunkLines.append("        writer.writeStaticBytes(\"\(escapeForSwiftStringLiteral(jsonChunk))\")")
-            chunkLines.append("        \(prop.codingStrategy.encodeStatement(valueExpr: "self.\(prop.swiftName)", isOptional: prop.storageKind.isOptional))")
+            chunkLines.append("        \(prop.codingStrategy.encodeStatement(valueExpr: "self.\(prop.swiftName)", isOptional: prop.isOptional))")
         }
 
         lines.append("    @inline(__always)")
@@ -1038,13 +1060,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                 emitLines = ["try parser.skipValue()"]
             } else {
                 var lines = prop.codingStrategy.decodeStatements(
-                    targetVar: "_\(prop.swiftName)",
+                    targetVar: "_\(prop.varName)",
                     declareLet: false,
                     typeSyntax: prop.typeSyntax,
-                    isOptional: prop.storageKind.isOptional
+                    isOptional: prop.isOptional
                 )
                 if trackOptionalDefaultHas && prop.storageKind == .optionalWithDefault {
-                    lines.append("_has_\(prop.swiftName) = true")
+                    lines.append("_has_\(prop.varName) = true")
                 }
                 emitLines = lines
             }
@@ -1063,9 +1085,9 @@ public struct DirectJSONMacro: ExtensionMacro {
     private static func resumeArgumentList(for props: ArraySlice<PropertyInfo>) -> String {
         var args: [String] = []
         for prop in props {
-            args.append("_\(prop.swiftName): _\(prop.swiftName)")
+            args.append("_\(prop.varName): _\(prop.varName)")
             if prop.storageKind == .optionalWithDefault {
-                args.append("_has_\(prop.swiftName): true")
+                args.append("_has_\(prop.varName): true")
             }
         }
         return args.joined(separator: ", ")
@@ -1111,10 +1133,10 @@ public struct DirectJSONMacro: ExtensionMacro {
             }
             lines.append("        parser.advanceCur(by: \(len))")
             for stmt in prop.codingStrategy.decodeStatements(
-                targetVar: "_\(prop.swiftName)",
+                targetVar: "_\(prop.varName)",
                 declareLet: true,
                 typeSyntax: prop.typeSyntax,
-                isOptional: prop.storageKind.isOptional
+                isOptional: prop.isOptional
             ) {
                 lines.append("        \(stmt)")
             }
@@ -1125,7 +1147,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             lines.append("            self.\(ignored) = nil")
         }
         for prop in properties {
-            lines.append("            self.\(prop.swiftName) = _\(prop.swiftName)")
+            lines.append("            self.\(prop.swiftName) = _\(prop.varName)")
         }
         lines.append("            return")
         lines.append("        }")
@@ -1145,12 +1167,12 @@ public struct DirectJSONMacro: ExtensionMacro {
         for prop in properties {
             switch prop.storageKind {
             case .required, .nonOptionalWithDefault:
-                resumeParams.append("_\(prop.swiftName): (\(prop.typeSyntax))? = nil")
+                resumeParams.append("_\(prop.varName): (\(prop.typeSyntax))? = nil")
             case .optionalNoDefault:
-                resumeParams.append("_\(prop.swiftName): \(prop.typeSyntax) = nil")
+                resumeParams.append("_\(prop.varName): \(prop.typeSyntax) = nil")
             case .optionalWithDefault:
-                resumeParams.append("_\(prop.swiftName): \(prop.typeSyntax) = nil")
-                resumeParams.append("_has_\(prop.swiftName): Bool = false")
+                resumeParams.append("_\(prop.varName): \(prop.typeSyntax) = nil")
+                resumeParams.append("_has_\(prop.varName): Bool = false")
             case .initializedLet:
                 continue
             }
@@ -1160,10 +1182,10 @@ public struct DirectJSONMacro: ExtensionMacro {
         for prop in properties {
             switch prop.storageKind {
             case .required, .nonOptionalWithDefault, .optionalNoDefault:
-                lines.append("        var _\(prop.swiftName) = _\(prop.swiftName)")
+                lines.append("        var _\(prop.varName) = _\(prop.varName)")
             case .optionalWithDefault:
-                lines.append("        var _\(prop.swiftName) = _\(prop.swiftName)")
-                lines.append("        var _has_\(prop.swiftName) = _has_\(prop.swiftName)")
+                lines.append("        var _\(prop.varName) = _\(prop.varName)")
+                lines.append("        var _has_\(prop.varName) = _has_\(prop.varName)")
             case .initializedLet:
                 continue
             }
@@ -1202,6 +1224,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         emitLocalDeclarations(properties: properties, indent: "        ", into: &lines)
         lines.append("        if !parser.consumeObjectEndIfPresent() {")
         if properties.isEmpty && options.unknownKeys == .reject {
+            lines.append("            parser.skipWhitespace()")
             lines.append("            let _keyOffset = parser.currentOffset")
             lines.append("            _ = try parser.readRawKeySlice()")
             lines.append("            try parser.expectColon()")
@@ -1231,12 +1254,12 @@ public struct DirectJSONMacro: ExtensionMacro {
         for prop in properties {
             switch prop.storageKind {
             case .required, .nonOptionalWithDefault:
-                lines.append("\(indent)var _\(prop.swiftName): (\(prop.typeSyntax))? = nil")
+                lines.append("\(indent)var _\(prop.varName): (\(prop.typeSyntax))? = nil")
             case .optionalNoDefault:
-                lines.append("\(indent)var _\(prop.swiftName): \(prop.typeSyntax) = nil")
+                lines.append("\(indent)var _\(prop.varName): \(prop.typeSyntax) = nil")
             case .optionalWithDefault:
-                lines.append("\(indent)var _\(prop.swiftName): \(prop.typeSyntax) = nil")
-                lines.append("\(indent)var _has_\(prop.swiftName) = false")
+                lines.append("\(indent)var _\(prop.varName): \(prop.typeSyntax) = nil")
+                lines.append("\(indent)var _has_\(prop.varName) = false")
             case .initializedLet:
                 continue
             }
@@ -1262,19 +1285,19 @@ public struct DirectJSONMacro: ExtensionMacro {
             switch prop.storageKind {
             case .required:
                 let escapedKey = escapeForSwiftStringLiteral(prop.primaryKey)
-                lines.append("\(indent)guard let _\(prop.swiftName) else {")
+                lines.append("\(indent)guard let _\(prop.varName) else {")
                 lines.append("\(indent)    try _DirectJSONRuntime.failMissingField(\"\(escapedKey)\")")
                 lines.append("\(indent)}")
-                lines.append("\(indent)self.\(prop.swiftName) = _\(prop.swiftName)")
+                lines.append("\(indent)self.\(prop.swiftName) = _\(prop.varName)")
             case .optionalNoDefault:
-                lines.append("\(indent)self.\(prop.swiftName) = _\(prop.swiftName)")
+                lines.append("\(indent)self.\(prop.swiftName) = _\(prop.varName)")
             case .nonOptionalWithDefault:
-                lines.append("\(indent)if let _\(prop.swiftName) {")
-                lines.append("\(indent)    self.\(prop.swiftName) = _\(prop.swiftName)")
+                lines.append("\(indent)if let _\(prop.varName) {")
+                lines.append("\(indent)    self.\(prop.swiftName) = _\(prop.varName)")
                 lines.append("\(indent)}")
             case .optionalWithDefault:
-                lines.append("\(indent)if _has_\(prop.swiftName) {")
-                lines.append("\(indent)    self.\(prop.swiftName) = _\(prop.swiftName)")
+                lines.append("\(indent)if _has_\(prop.varName) {")
+                lines.append("\(indent)    self.\(prop.swiftName) = _\(prop.varName)")
                 lines.append("\(indent)}")
             case .initializedLet:
                 continue
@@ -1287,7 +1310,7 @@ public struct DirectJSONMacro: ExtensionMacro {
     private enum EnumParamKind {
         case unit
         case singleUnlabeled(typeSyntax: String)
-        case labeled(params: [(label: String, typeSyntax: String, isOptional: Bool)])
+        case labeled(params: [(label: String, varName: String, typeSyntax: String, isOptional: Bool)])
     }
 
     private struct EnumCaseInfo {
@@ -1314,13 +1337,16 @@ public struct DirectJSONMacro: ExtensionMacro {
             $0.type.trimmedDescription
         } ?? []
 
-        if let numRaw = inheritedTypes.first(where: { numericRawTypes.contains($0) }) {
+        if let numRaw = inheritedTypes.first(where: { typeName in
+            let bare = typeName.hasPrefix("Swift.") ? String(typeName.dropFirst(6)) : typeName
+            return numericRawTypes.contains(bare)
+        }) {
             var sections: [String] = []
             if mode.includesDecode {
                 sections.append([
                     "    \(accessPrefix)init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {",
                     "        let _offset = parser.currentOffset",
-                    "        let _raw = try \(numRaw).init(from: &parser)",
+                    "        let _raw = try (\(numRaw)).init(from: &parser)",
                     "        guard let _value = Self(rawValue: _raw) else {",
                     "            try _DirectJSONRuntime.failInvalidValue(offset: _offset)",
                     "        }",
@@ -1374,7 +1400,8 @@ public struct DirectJSONMacro: ExtensionMacro {
 
             for element in caseDecl.elements {
                 let caseName = element.name.text
-                var defaultTag = convertKey(caseName, strategy: options.keyStrategy)
+                let rawCaseName = stripBackticks(caseName)
+                var defaultTag = convertKey(rawCaseName, strategy: options.keyStrategy)
                 if let rawValueExpr = element.rawValue?.value.as(StringLiteralExprSyntax.self),
                    let rawStr = extractStaticString(from: rawValueExpr) {
                     defaultTag = rawStr
@@ -1410,7 +1437,8 @@ public struct DirectJSONMacro: ExtensionMacro {
                         payloadTypesForEscapability.append(typeSyntax)
                         paramKind = .singleUnlabeled(typeSyntax: typeSyntax)
                     } else {
-                        var labeledParams: [(label: String, typeSyntax: String, isOptional: Bool)] = []
+                        var labeledParams: [(label: String, varName: String, typeSyntax: String, isOptional: Bool)] = []
+                        var seenParamKeys: [String: String] = [:]
                         var validLabeled = true
                         for p in params {
                             guard let labelToken = p.firstName, labelToken.text != "_" else {
@@ -1424,10 +1452,30 @@ public struct DirectJSONMacro: ExtensionMacro {
                                 validLabeled = false
                                 break
                             }
+                            let labelText = labelToken.text
+                            let varName = stripBackticks(labelText)
+                            let paramKey = convertKey(varName, strategy: options.keyStrategy)
+                            if mode.includesDecode {
+                                if let prevLabel = seenParamKeys[paramKey] {
+                                    context.diagnose(
+                                        Diagnostic(
+                                            node: Syntax(p),
+                                            message: DirectJSONDiagnostic(
+                                                "Duplicate JSON key '\(paramKey)' on parameter '\(varName)' of case '\(rawCaseName)' (already used by '\(prevLabel)')"
+                                            )
+                                        )
+                                    )
+                                    hasError = true
+                                    validLabeled = false
+                                    break
+                                }
+                                seenParamKeys[paramKey] = varName
+                            }
                             let typeSyntax = p.type.trimmedDescription
                             payloadTypesForEscapability.append(typeSyntax)
                             labeledParams.append((
-                                label: labelToken.text,
+                                label: labelText,
+                                varName: varName,
                                 typeSyntax: typeSyntax,
                                 isOptional: isSyntacticallyOptional(p.type)
                             ))
@@ -1562,12 +1610,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                         caseLines.append("try parser.expectObjectStart()")
                         var fieldEntries: [TrieEntry] = []
                         for p in params {
-                            caseLines.append("var _p_\(p.label): (\(p.typeSyntax))? = nil")
-                            let keyName = convertKey(p.label, strategy: options.keyStrategy)
+                            caseLines.append("var _p_\(p.varName): (\(p.typeSyntax))? = nil")
+                            let keyName = convertKey(p.varName, strategy: options.keyStrategy)
                             fieldEntries.append(
                                 TrieEntry(
                                     utf8Bytes: Array(keyName.utf8),
-                                    emissionLines: ["_p_\(p.label) = try (\(p.typeSyntax)).init(from: &parser)"]
+                                    emissionLines: ["_p_\(p.varName) = try (\(p.typeSyntax)).init(from: &parser)"]
                                 )
                             )
                         }
@@ -1584,14 +1632,14 @@ public struct DirectJSONMacro: ExtensionMacro {
                         var callArgs: [String] = []
                         for p in params {
                             if p.isOptional {
-                                caseLines.append("let _val_\(p.label): \(p.typeSyntax) = _p_\(p.label) ?? nil")
+                                caseLines.append("let _val_\(p.varName): \(p.typeSyntax) = _p_\(p.varName) ?? nil")
                             } else {
-                                let keyName = escapeForSwiftStringLiteral(convertKey(p.label, strategy: options.keyStrategy))
-                                caseLines.append("guard let _val_\(p.label) = _p_\(p.label) else {")
+                                let keyName = escapeForSwiftStringLiteral(convertKey(p.varName, strategy: options.keyStrategy))
+                                caseLines.append("guard let _val_\(p.varName) = _p_\(p.varName) else {")
                                 caseLines.append("    try _DirectJSONRuntime.failMissingField(\"\(keyName)\")")
                                 caseLines.append("}")
                             }
-                            callArgs.append("\(p.label): _val_\(p.label)")
+                            callArgs.append("\(p.varName): _val_\(p.varName)")
                         }
                         caseLines.append("self = .\(c.caseName)(\(callArgs.joined(separator: ", ")))")
                     }
@@ -1646,10 +1694,10 @@ public struct DirectJSONMacro: ExtensionMacro {
                         encLines.append("            try _DirectJSONRuntime.encodeValue(_v0, to: &writer)")
                         encLines.append("            writer.writeByte(0x7D)")
                     case let .labeled(params):
-                        let bindList = params.enumerated().map { idx, p in "\(p.label): _p\(idx)" }.joined(separator: ", ")
+                        let bindList = params.enumerated().map { idx, p in "\(p.varName): _p\(idx)" }.joined(separator: ", ")
                         encLines.append("        case let .\(c.caseName)(\(bindList)):")
                         for (idx, p) in params.enumerated() {
-                            let keyName = escapeForJSONString(convertKey(p.label, strategy: options.keyStrategy))
+                            let keyName = escapeForJSONString(convertKey(p.varName, strategy: options.keyStrategy))
                             let chunk = idx == 0
                                 ? "{\"\(escapedTag)\":{\"\(keyName)\":"
                                 : ",\"\(keyName)\":"
@@ -1696,6 +1744,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
 
         if unknownKeys == .reject {
+            lines.append("\(indent)parser.skipWhitespace()")
             lines.append("\(indent)let _keyOffset = parser.currentOffset")
         }
 
@@ -1790,6 +1839,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                 bestDistinct = distinct
                 bestPos = pos
             }
+        }
+
+        guard bestPos >= 0 else {
+            for line in entries[0].emissionLines {
+                lines.append("\(indent)\(line)")
+            }
+            return
         }
 
         let groups = Dictionary(grouping: entries, by: { $0.utf8Bytes[bestPos] })
@@ -1900,14 +1956,19 @@ public struct DirectJSONMacro: ExtensionMacro {
 
     private static func escapeForSwiftStringLiteral(_ str: String) -> String {
         var out = ""
-        for ch in str {
-            switch ch {
-            case "\\": out += "\\\\"
-            case "\"": out += "\\\""
-            case "\n": out += "\\n"
-            case "\r": out += "\\r"
-            case "\t": out += "\\t"
-            default: out.append(ch)
+        for scalar in str.unicodeScalars {
+            let val = scalar.value
+            switch val {
+            case 0x5C: out += "\\\\"
+            case 0x22: out += "\\\""
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x00: out += "\\0"
+            case 0x00..<0x20, 0x7F:
+                out += "\\u{\(String(val, radix: 16, uppercase: false))}"
+            default:
+                out.unicodeScalars.append(scalar)
             }
         }
         return out

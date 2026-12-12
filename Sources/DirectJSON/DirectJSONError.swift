@@ -187,13 +187,14 @@ public struct DirectJSONDiagnostic: Error, Sendable, Equatable, CustomStringConv
             lineEnd -= 1
         }
 
-        let col = (targetOffset - lineStart) + 1
+        let prefixBytes = utf8[lineStart..<targetOffset]
+        let prefixChars = String(decoding: prefixBytes, as: UTF8.self).count
         self.line = currentLine
-        self.column = col
+        self.column = prefixChars + 1
 
         let lineBytes = utf8[lineStart..<lineEnd]
         let lineText = String(decoding: lineBytes, as: UTF8.self)
-        let caretPad = String(repeating: " ", count: max(0, targetOffset - lineStart))
+        let caretPad = String(repeating: " ", count: prefixChars)
         self.snippet = "\(lineText)\n\(caretPad)^"
     }
 

@@ -29,6 +29,44 @@ public enum _DirectJSONRuntime {
     @inline(__always)
     public static func assertEscapable<T: DirectJSONDecodable>(_: T.Type) {}
 
+    public struct _EscapableToken {
+        @inlinable
+        @inline(__always)
+        public init() {}
+
+        @inlinable
+        @inline(__always)
+        public func verify() {}
+    }
+
+    public struct _NonEscapableViewToken {
+        @inlinable
+        @inline(__always)
+        public init() {}
+
+        @available(*, unavailable, message: "Zero-copy view types cannot be stored in @DirectJSON / @DirectJSONDecodable models; use @DirectJSONView instead")
+        public func verify() {}
+    }
+
+    @_disfavoredOverload
+    @inlinable
+    @inline(__always)
+    public static func assertTransformEscapable<T>(_: T.Type) -> _EscapableToken {
+        _EscapableToken()
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func assertTransformEscapable<T: DirectJSONViewDecodable>(_: T.Type) -> _NonEscapableViewToken {
+        _NonEscapableViewToken()
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func assertTransformEscapable<T: DirectJSONDecodable>(_: T.Type) -> _EscapableToken {
+        _EscapableToken()
+    }
+
     // MARK: - Generic Dispatch Helpers
 
     @inlinable

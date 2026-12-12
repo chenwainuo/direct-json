@@ -429,6 +429,7 @@ struct MacroExpansionTests {
                         }
                         if _enterLoop {
                             while true {
+                                parser.skipWhitespace()
                                 let _keyOffset = parser.currentOffset
                                 let _key = try parser.readKeySliceAndColon()
                                 switch _key.count {
@@ -702,6 +703,131 @@ struct MacroExpansionTests {
                     }
 
                     func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                    }
+                }
+                """,
+            macroSpecs: macros
+        )
+    }
+
+    @Test
+    func duplicateAssociatedEnumParameterAndTransformEscapabilityExpansion() {
+        expectMacroExpansion(
+            """
+            @DirectJSON(keys: .snakeCase)
+            enum DupParam {
+                case pair(userId: Int, user_id: Int)
+            }
+            """,
+            expandedSource: """
+                enum DupParam {
+                    case pair(userId: Int, user_id: Int)
+                }
+                """,
+            diagnostics: [
+                DiagnosticSpec(
+                    message: "Duplicate JSON key 'user_id' on parameter 'user_id' of case 'pair' (already used by 'userId')",
+                    line: 3,
+                    column: 28
+                )
+            ],
+            macroSpecs: macros
+        )
+
+        expectMacroExpansion(
+            """
+            @DirectJSON
+            struct TransformHost {
+                @JSONTransform(CodeTransform.self)
+                let code: Int
+            }
+            """,
+            expandedSource: """
+                struct TransformHost {
+                    let code: Int
+                }
+
+                extension TransformHost {
+                    @inline(__always)
+                    init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                        try parser.expectObjectStart()
+                        guard parser.prepareSpeculativeKey(minLength: 7) && parser.curMatches4(0, 0x22, 0x63, 0x6F, 0x64) && parser.curMatches4(3, 0x64, 0x65, 0x22, 0x3A) else {
+                            self = try Self(_directJSONResume: &parser, _state: 0)
+                            return
+                        }
+                        parser.advanceCur(by: 7)
+                        let _code: Int
+                        do {
+                            var _tmp: (Int)? = nil;
+                            try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &_tmp);
+                            _code = _tmp!
+                        }
+                        if parser.consumeObjectEndIfPresent() {
+                            self.code = _code
+                            return
+                        }
+                        if parser.consumeCommaIfPresent() {
+                            self = try Self(_directJSONResume: &parser, _state: 2, _code: _code)
+                            return
+                        }
+                        self = try Self(_directJSONResume: &parser, _state: 1, _code: _code)
+                    }
+
+                    @inline(never)
+                    private init(_directJSONResume parser: inout _DirectJSONParser, _state: UInt8, _code: (Int)? = nil) throws(DirectJSONError) {
+                        var _code = _code
+                        var _enterLoop = true
+                        if _state == 0 {
+                            _enterLoop = !parser.consumeObjectEndIfPresent()
+                        } else if _state == 1 {
+                            _enterLoop = try parser.expectCommaOrObjectEnd()
+                        }
+                        if _enterLoop {
+                            while true {
+                                let _key = try parser.readKeySliceAndColon()
+                                switch _key.count {
+                                case 4:
+                                    if _key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
+                                        do {
+                                            var _tmp: (Int)? = nil;
+                                            try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &_tmp);
+                                            _code = _tmp!
+                                        }
+                                    } else {
+                                        try parser.skipValue()
+                                    }
+                                default:
+                                    try parser.skipValue()
+                                }
+                                if parser.consumeObjectEndIfPresent() {
+                                    break
+                                }
+                                try parser.expectComma()
+                            }
+                        }
+                        guard let _code else {
+                            try _DirectJSONRuntime.failMissingField("code")
+                        }
+                        self.code = _code
+                    }
+
+                    @inline(__always)
+                    static var _directJSONStaticSize: Int {
+                        41
+                    }
+
+                    @inline(__always)
+                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                        writer.ensureCapacity(Self._directJSONStaticSize)
+                        writer.writeStaticBytes("{\\"code\\":")
+                        try _DirectJSONRuntime.encodeTransform(CodeTransform.self, self.code, to: &writer)
+                        writer.writeByte(0x7D)
+                    }
+
+                    @inline(__always)
+                    private static func _directJSONCheckEscapable() {
+                        let _esc_code = _DirectJSONRuntime.assertTransformEscapable((Int).self)
+                        _esc_code.verify()
                     }
                 }
                 """,

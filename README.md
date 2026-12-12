@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**DirectJSON** is a **performance-first** macro-driven JSON encoder and decoder for **Swift 6.4**, prioritizing peak throughput (**11x–52x over `Codable`**, **3.7x–9.9x over `swift-serialization`** on standard payloads and **2.8x–3.6x** on pretty/out-of-order payloads, and throughput comparable to Rust's **`sonic-rs`**) over binary size, build speed, and format generality (see [Trade-offs & Limitations](#trade-offs--limitations)).
+**DirectJSON** is a **performance-first** macro-driven JSON encoder and decoder for **Swift 6.4**, prioritizing peak throughput (**11x–52x over `Codable`**, **4.1x–7.9x over `swift-serialization`** on standard owned payloads and **2.8x–3.4x** on pretty/out-of-order payloads, and throughput comparable to Rust's **`sonic-rs`**) over binary size, build speed, and format generality (see [Trade-offs & Limitations](#trade-offs--limitations)).
 
 Instead of building an intermediate AST or dispatching through runtime `CodingKey` dictionaries, `@DirectJSON` expands at compile time to generate dedicated, tailor-made UTF-8 parsing and serialization code for **each individual `struct` and `enum`** you annotate.
 
