@@ -84,7 +84,15 @@ Measured on Apple Silicon (`arm64-apple-darwin`) against `Codable` (`JSONDecoder
 | **Medium Nested Feed** | 43 (1.0x) | 286 (6.7x) | **2262 (52.6x)** | 1157 (26.9x) |
 | **Large Array (5k items)** | 55 (1.0x) | 390 (7.1x) | **2656 (48.3x)** | 1437 (26.1x) |
 
-See [Benchmarks & Memory Analysis](doc/benchmarks.md) for zero-copy (`ZC Array` / `Stream`), `[UInt8]` / `Span` encoding modes, array allocation memory comparisons (`adaptive` vs `exactPrescan`), pretty-printed / out-of-order / `stringInterning` workloads, fairness caveats, and reproduction commands.
+### Peak Physical Memory (lower is better)
+
+| Workload | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Decode Large Array (`50k`, `5.68 MB`)** | 25.58 MB | 13.03 MB *(2.0x less)* | **6.95 MB** *(3.7x less)* | **16.0 KB** |
+| **Decode Sparse Proj (`15k`, `7.61 MB`)** | 20.91 MB | 2.34 MB *(8.9x less)* | **1.55 MB** *(13.5x less)* | **16.0 KB** |
+| **Encode Large Array (`50k` → `5.68 MB`)** | 34.33 MB | 18.33 MB *(1.9x less)* | **5.72 MB** *(6.0x less)* | — |
+
+See [Benchmarks & Memory Analysis](doc/benchmarks.md) for zero-copy (`ZC Array` / `Stream`), `[UInt8]` / `Span` encoding modes, retained heap & live block counts, array allocation strategies (`adaptive` vs `exactPrescan`), pretty-printed / out-of-order / `stringInterning` workloads, fairness caveats, and reproduction commands.
 
 ---
 

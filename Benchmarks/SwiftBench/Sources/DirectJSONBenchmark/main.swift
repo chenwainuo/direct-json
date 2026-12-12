@@ -1,3 +1,4 @@
+import Darwin
 import DirectJSON
 import Foundation
 import Serialization
@@ -174,6 +175,16 @@ func checksum(_ items: [ZeroCopySparseItem]) -> Int {
 
 func formatDouble(_ value: Double, decimals: Int = 2) -> String {
     String(format: "%.\(decimals)f", value)
+}
+
+func formatBytes(_ bytes: Int) -> String {
+    if bytes < 1024 {
+        return "\(bytes)B"
+    } else if bytes < 1024 * 1024 {
+        return "\(formatDouble(Double(bytes) / 1024.0, decimals: 1))KB"
+    } else {
+        return "\(formatDouble(Double(bytes) / (1024.0 * 1024.0), decimals: 2))MB"
+    }
 }
 
 func pad(_ text: String, width: Int) -> String {
@@ -514,6 +525,372 @@ func makeSparsePayload(count: Int) -> Data {
     }
     json += "]"
     return Data(json.utf8)
+}
+
+// MARK: - Isolated Subprocess Memory Benchmark (--memory / --mem-probe)
+
+func currentVMStats() -> (phys: UInt64, peak: UInt64) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(
+        MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+    )
+    let kr = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    precondition(kr == KERN_SUCCESS)
+    return (info.phys_footprint, UInt64(max(0, info.ledger_phys_footprint_peak)))
+}
+
+func currentMallocStats() -> (sizeInUse: Int, blocksInUse: Int) {
+    var stats = malloc_statistics_t()
+    malloc_zone_statistics(nil, &stats)
+    return (Int(stats.size_in_use), Int(stats.blocks_in_use))
+}
+
+func runMemoryProbe(workload: String, engine: String, fixturePath: String) throws {
+    let data = try Data(contentsOf: URL(fileURLWithPath: fixturePath))
+    let bytes = Array(data)
+
+    var beforeVM = (phys: UInt64(0), peak: UInt64(0))
+    var afterVM = (phys: UInt64(0), peak: UInt64(0))
+    var beforeMalloc = (sizeInUse: 0, blocksInUse: 0)
+    var afterMalloc = (sizeInUse: 0, blocksInUse: 0)
+    var sink = 0
+
+    switch (workload, engine) {
+    case ("decode-large", "codable"):
+        let dec = JSONDecoder()
+        _ = try dec.decode([OrderItem].self, from: Data(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8))
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([OrderItem].self, from: data)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-large", "swiftser"):
+        let dec = JSONDeserializer()
+        let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
+        _ = try dec.deserialize([OrderItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.deserialize([OrderItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-large", "directjson-owned"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
+        _ = try dec.decode([OrderItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([OrderItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-large", "directjson-prescan"):
+        let dec = DirectJSONDecoder(configuration: .init(arrayAllocationStrategy: .exactPrescan))
+        let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
+        _ = try dec.decode([OrderItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([OrderItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-large", "directjson-zc"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
+        _ = try dec.withDecoded([ZeroCopyOrderItem].self, from: warm.span.bytes) { $0.count }
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        try dec.withDecoded([ZeroCopyOrderItem].self, from: bytes.span.bytes) { items in
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(items)
+        }
+    case ("decode-large", "directjson-stream"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
+        try dec.forEachElement(of: ZeroCopyOrderItem.self, from: warm.span.bytes) { _ in }
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        var cnt = 0
+        var firstQ = 0
+        var lastLen = 0
+        try dec.forEachElement(of: ZeroCopyOrderItem.self, from: bytes.span.bytes) { item in
+            if cnt == 0 { firstQ = item.quantity }
+            cnt &+= 1
+            lastLen = item.sku.count
+        }
+        afterVM = currentVMStats()
+        afterMalloc = currentMallocStats()
+        sink = cnt &+ firstQ &+ lastLen
+
+    case ("decode-sparse", "codable"):
+        let dec = JSONDecoder()
+        _ = try dec.decode([SparseItem].self, from: Data(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8))
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([SparseItem].self, from: data)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-sparse", "swiftser"):
+        let dec = JSONDeserializer()
+        let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
+        _ = try dec.deserialize([SparseItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.deserialize([SparseItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-sparse", "directjson-owned"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
+        _ = try dec.decode([SparseItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([SparseItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-sparse", "directjson-prescan"):
+        let dec = DirectJSONDecoder(configuration: .init(arrayAllocationStrategy: .exactPrescan))
+        let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
+        _ = try dec.decode([SparseItem].self, from: warm.span.bytes)
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let decoded = try dec.decode([SparseItem].self, from: bytes.span.bytes)
+        withExtendedLifetime(decoded) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(decoded)
+        }
+    case ("decode-sparse", "directjson-zc"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
+        _ = try dec.withDecoded([ZeroCopySparseItem].self, from: warm.span.bytes) { $0.count }
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        try dec.withDecoded([ZeroCopySparseItem].self, from: bytes.span.bytes) { items in
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = checksum(items)
+        }
+    case ("decode-sparse", "directjson-stream"):
+        let dec = DirectJSONDecoder()
+        let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
+        try dec.forEachElement(of: ZeroCopySparseItem.self, from: warm.span.bytes) { _ in }
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        var cnt = 0
+        var firstId = 0
+        try dec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { item in
+            if cnt == 0 { firstId = Int(truncatingIfNeeded: item.id) }
+            cnt &+= 1
+        }
+        afterVM = currentVMStats()
+        afterMalloc = currentMallocStats()
+        sink = cnt &+ firstId
+
+    case ("encode-large", "codable"):
+        let items = try DirectJSONDecoder().decode([OrderItem].self, from: bytes.span.bytes)
+        let enc = JSONEncoder()
+        _ = try enc.encode([items[0]])
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let out = try enc.encode(items)
+        withExtendedLifetime(out) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = out.count
+        }
+    case ("encode-large", "swiftser"):
+        let items = try DirectJSONDecoder().decode([OrderItem].self, from: bytes.span.bytes)
+        let enc = JSONSerializer()
+        _ = try enc.serialize([items[0]])
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let out = try enc.serialize(items)
+        withExtendedLifetime(out) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = out.count
+        }
+    case ("encode-large", "directjson"):
+        let items = try DirectJSONDecoder().decode([OrderItem].self, from: bytes.span.bytes)
+        let enc = DirectJSONEncoder()
+        _ = try enc.encode([items[0]])
+        beforeVM = currentVMStats()
+        beforeMalloc = currentMallocStats()
+        let out = try enc.encode(items)
+        withExtendedLifetime(out) {
+            afterVM = currentVMStats()
+            afterMalloc = currentMallocStats()
+            sink = out.count
+        }
+
+    default:
+        fatalError("Unknown mem-probe target: \(workload) / \(engine)")
+    }
+
+    let peakDelta = afterVM.peak > beforeVM.peak ? Int(afterVM.peak &- beforeVM.peak) : 0
+    let retainedPhys = afterVM.phys > beforeVM.phys ? Int(afterVM.phys &- beforeVM.phys) : 0
+    let retainedMalloc = max(0, afterMalloc.sizeInUse - beforeMalloc.sizeInUse)
+    let blocksDelta = max(0, afterMalloc.blocksInUse - beforeMalloc.blocksInUse)
+    print("\(peakDelta) \(retainedPhys) \(retainedMalloc) \(blocksDelta) \(sink)")
+}
+
+struct MemSample {
+    let peakDelta: Int
+    let retainedPhys: Int
+    let retainedMalloc: Int
+    let blocksDelta: Int
+    let sink: Int
+}
+
+func runSubprocessProbe(binary: String, workload: String, engine: String, fixturePath: String) throws -> MemSample {
+    var samples: [MemSample] = []
+    for _ in 0..<3 {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: binary)
+        proc.arguments = ["--mem-probe", workload, engine, fixturePath]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        try proc.run()
+        proc.waitUntilExit()
+        let raw = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard proc.terminationStatus == 0 else {
+            fatalError("mem-probe failed (\(workload)/\(engine)): \(raw)")
+        }
+        let parts = raw.split(separator: " ")
+        guard parts.count == 5,
+              let peak = Int(parts[0]),
+              let retP = Int(parts[1]),
+              let retM = Int(parts[2]),
+              let blk = Int(parts[3]),
+              let sink = Int(parts[4])
+        else {
+            fatalError("Malformed mem-probe output (\(workload)/\(engine)): \(raw)")
+        }
+        samples.append(MemSample(peakDelta: peak, retainedPhys: retP, retainedMalloc: retM, blocksDelta: blk, sink: sink))
+    }
+    let sortedPeak = samples.map(\.peakDelta).sorted()
+    let sortedPhys = samples.map(\.retainedPhys).sorted()
+    let sortedMalloc = samples.map(\.retainedMalloc).sorted()
+    let sortedBlocks = samples.map(\.blocksDelta).sorted()
+    return MemSample(
+        peakDelta: sortedPeak[1],
+        retainedPhys: sortedPhys[1],
+        retainedMalloc: sortedMalloc[1],
+        blocksDelta: sortedBlocks[1],
+        sink: samples[0].sink
+    )
+}
+
+func runMemoryBenchmarkSuite() throws {
+    let binary = CommandLine.arguments[0]
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("directjson-mem-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let large50k = makeLargeArrayPayload(count: 50_000)
+    let sparse15k = makeSparsePayload(count: 15_000)
+    let largePath = tmpDir.appendingPathComponent("large50k.json").path
+    let sparsePath = tmpDir.appendingPathComponent("sparse15k.json").path
+    try large50k.write(to: URL(fileURLWithPath: largePath))
+    try sparse15k.write(to: URL(fileURLWithPath: sparsePath))
+
+    func printSection(_ title: String, workload: String, sizeBytes: Int, path: String, rows: [(label: String, engine: String)]) throws {
+        print("")
+        print("\(title) (JSON Size: \(formatBytes(sizeBytes)), Median of 3 Isolated Processes)")
+        print(String(repeating: "-", count: 108))
+        print([
+            pad("Engine", width: 32),
+            pad("Peak Phys Delta", width: 17),
+            pad("Retained Phys", width: 16),
+            pad("Retained Malloc", width: 17),
+            pad("Live Blocks", width: 14),
+        ].joined(separator: " | "))
+        print(String(repeating: "-", count: 108))
+
+        var baselineSink: Int?
+        for (label, engine) in rows {
+            let s = try runSubprocessProbe(binary: binary, workload: workload, engine: engine, fixturePath: path)
+            if let b = baselineSink {
+                precondition(s.sink == b || workload == "encode-large", "Checksum mismatch on \(workload)/\(engine): \(s.sink) != \(b)")
+            } else {
+                baselineSink = s.sink
+            }
+            print([
+                pad(label, width: 32),
+                pad(formatBytes(s.peakDelta), width: 17),
+                pad(formatBytes(s.retainedPhys), width: 16),
+                pad(formatBytes(s.retainedMalloc), width: 17),
+                pad("\(s.blocksDelta)", width: 14),
+            ].joined(separator: " | "))
+        }
+        print(String(repeating: "-", count: 108))
+    }
+
+    let decodeEngines: [(String, String)] = [
+        ("Codable (JSONDecoder)", "codable"),
+        ("swift-serialization", "swiftser"),
+        ("DirectJSON (Owned, adaptive)", "directjson-owned"),
+        ("DirectJSON (Owned, exactPrescan)", "directjson-prescan"),
+        ("DirectJSON (ZC View, withDecoded)", "directjson-zc"),
+        ("DirectJSON (Stream, forEachElement)", "directjson-stream"),
+    ]
+
+    try printSection("Decode Memory: Large Array (50k items)", workload: "decode-large", sizeBytes: large50k.count, path: largePath, rows: decodeEngines)
+    try printSection("Decode Memory: Sparse Projection (15k items)", workload: "decode-sparse", sizeBytes: sparse15k.count, path: sparsePath, rows: decodeEngines)
+
+    try printSection(
+        "Encode Memory: Large Array (50k items -> Data/[UInt8])",
+        workload: "encode-large",
+        sizeBytes: large50k.count,
+        path: largePath,
+        rows: [
+            ("Codable (JSONEncoder)", "codable"),
+            ("swift-serialization", "swiftser"),
+            ("DirectJSON (encode -> Data)", "directjson"),
+        ]
+    )
+}
+
+if let probeIdx = CommandLine.arguments.firstIndex(of: "--mem-probe"),
+   probeIdx + 3 < CommandLine.arguments.count
+{
+    try runMemoryProbe(
+        workload: CommandLine.arguments[probeIdx + 1],
+        engine: CommandLine.arguments[probeIdx + 2],
+        fixturePath: CommandLine.arguments[probeIdx + 3]
+    )
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--memory") {
+    try runMemoryBenchmarkSuite()
+    exit(0)
 }
 
 let mediumFeedPayload = makeFeedPayload(orderCount: 25, itemsPerOrder: 5)
@@ -898,17 +1275,7 @@ try runDirectJSONEncodeModes(name: "Medium Nested Feed", value: feedObj, iterati
 try runDirectJSONEncodeModes(name: "Large Array (5k items)", value: largeArrObj, iterations: 150)
 print(String(repeating: "-", count: 136))
 
-// MARK: - Array Allocation Strategy A/B/C Comparison
-
-func formatBytes(_ bytes: Int) -> String {
-    if bytes < 1024 {
-        return "\(bytes)B"
-    } else if bytes < 1024 * 1024 {
-        return "\(formatDouble(Double(bytes) / 1024.0, decimals: 1))KB"
-    } else {
-        return "\(formatDouble(Double(bytes) / (1024.0 * 1024.0), decimals: 2))MB"
-    }
-}
+// MARK: - Array Allocation Strategy A/B Comparison
 
 func runArrayStrategyCompare<T: DirectJSONDecodable>(
     name: String,

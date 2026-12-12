@@ -49,6 +49,42 @@ All multipliers in the throughput tables below are relative to **`Codable` (`1.0
 
 ---
 
+## Memory Footprint Comparison (`Codable` vs `swift-serialization` vs `DirectJSON`)
+
+Measured via Darwin `TASK_VM_INFO` (`ledger_phys_footprint_peak` / `phys_footprint`) and `malloc_zone_statistics` inside isolated Release child processes (median of 3 runs per engine, keeping decoded/encoded outputs alive during measurement). Multi-megabyte contiguous `Data` / array backing buffers use VM large allocations captured directly in `Peak Phys Delta` and `Retained Phys`.
+
+### Decode Memory: Large Array (`50k` items, `5.68 MB` JSON)
+
+| Engine | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
+| :--- | :---: | :---: | :---: | :---: |
+| **Codable (`JSONDecoder`)** | 25.58 MB | 25.58 MB | 9.83 MB | 50,349 |
+| **swift-serialization** | 13.03 MB | 13.03 MB | 9.82 MB | 50,038 |
+| **DirectJSON (Owned, `adaptive`)** | **6.95 MB** *(3.7x less)* | 6.95 MB | 7.51 MB | 50,038 |
+| **DirectJSON (Owned, `exactPrescan`)** | **6.95 MB** *(3.7x less)* | 6.95 MB | **6.88 MB** | 50,038 |
+| **DirectJSON (ZC View, `withDecoded`)** | **3.09 MB** *(8.3x less)* | 3.09 MB | 3.69 MB | **1** |
+| **DirectJSON (Stream, `forEachElement`)** | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
+
+### Decode Memory: Sparse Projection (`15k` items, `7.61 MB` JSON)
+
+| Engine | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
+| :--- | :---: | :---: | :---: | :---: |
+| **Codable (`JSONDecoder`)** | 20.91 MB | 20.91 MB | 1.68 MB | 15,342 |
+| **swift-serialization** | 2.34 MB | 2.34 MB | 1.67 MB | 15,001 |
+| **DirectJSON (Owned, `adaptive`)** | **1.55 MB** *(13.5x less)* | 1.55 MB | 1.57 MB | 15,001 |
+| **DirectJSON (Owned, `exactPrescan`)** | **1.55 MB** *(13.5x less)* | 1.55 MB | **1.49 MB** | 15,001 |
+| **DirectJSON (ZC View, `withDecoded`)** | **624.0 KB** *(34.3x less)* | 624.0 KB | 672.0 KB | **1** |
+| **DirectJSON (Stream, `forEachElement`)** | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
+
+### Encode Memory: Large Array (`50k` items → `5.68 MB` JSON)
+
+| Engine | Peak Phys Delta | Retained Phys |
+| :--- | :---: | :---: |
+| **Codable (`JSONEncoder`)** | 34.33 MB | 17.67 MB |
+| **swift-serialization** | 18.33 MB | 18.33 MB |
+| **DirectJSON (`encode -> Data`)** | **5.72 MB** *(6.0x less)* | **5.72 MB** |
+
+---
+
 ## Array Allocation Strategy Comparison (`adaptive` vs `exactPrescan`)
 
 The table below reports decode throughput (`MB/s`), allocated Swift `ContiguousArrayBuffer` memory (`capacity * MemoryLayout<Element>.stride`), and `(capacity/length)` alongside the theoretical minimum buffer size (`length * stride`):
@@ -86,6 +122,9 @@ swift test
 
 # Run the Release Swift benchmark
 swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark
+
+# Run the isolated-subprocess memory footprint benchmark
+swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark --memory
 
 # Compare against Rust sonic-rs on identical fixtures
 swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark --dump-fixtures Benchmarks/fixtures

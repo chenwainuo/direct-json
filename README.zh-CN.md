@@ -83,7 +83,15 @@ let bytes = try encoder.encodeToBytes(profile)  // [UInt8]
 | **Medium Nested Feed** | 43 (1.0x) | 286 (6.7x) | **2262 (52.6x)** | 1157 (26.9x) |
 | **Large Array (5k items)** | 55 (1.0x) | 390 (7.1x) | **2656 (48.3x)** | 1437 (26.1x) |
 
-零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、数组预分配策略内存对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见 [性能基准与内存分析](doc/benchmarks.md)（英文）。
+### 峰值物理内存占用（越低越好）
+
+| 测试负载 | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
+| :--- | :---: | :---: | :---: | :---: |
+| **解码大数组（`50k` 项，`5.68 MB`）** | 25.58 MB | 13.03 MB *(省 2.0x)* | **6.95 MB** *(省 3.7x)* | **16.0 KB** |
+| **解码稀疏投影（`15k` 项，`7.61 MB`）** | 20.91 MB | 2.34 MB *(省 8.9x)* | **1.55 MB** *(省 13.5x)* | **16.0 KB** |
+| **编码大数组（`50k` 项 → `5.68 MB`）** | 34.33 MB | 18.33 MB *(省 1.9x)* | **5.72 MB** *(省 6.0x)* | — |
+
+零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见 [性能基准与内存分析](doc/benchmarks.md)（英文）。
 
 ---
 
