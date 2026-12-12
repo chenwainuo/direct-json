@@ -181,6 +181,12 @@ public struct RawJSON: DirectJSONDecodable, DirectJSONEncodable, Equatable, Send
     }
 }
 
+/// Zero-copy slice referencing a raw JSON value directly inside the decoder's input buffer.
+///
+/// - Warning: `RawJSONSlice` borrows the underlying input buffer only for the duration of the
+///   scoped callback (`withValue`, `withDecoded`, `forEachElement`, or `forEachLine`). It does not
+///   enforce non-escapability at compile time; storing or returning a `RawJSONSlice` beyond that
+///   scope results in undefined behavior.
 public struct RawJSONSlice: DirectJSONViewDecodable, DirectJSONEncodable, Equatable {
     @usableFromInline
     let start: UnsafePointer<UInt8>

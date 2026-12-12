@@ -1,3 +1,9 @@
+/// Zero-copy slice referencing a JSON string directly inside the decoder's input buffer.
+///
+/// - Warning: `JSONStringSlice` borrows the underlying input buffer only for the duration of the
+///   scoped decode callback (`withDecoded`, `forEachElement`, or `forEachLine`). It does not enforce
+///   non-escapability at compile time; storing or returning a `JSONStringSlice` beyond that scope
+///   results in undefined behavior.
 public struct JSONStringSlice: DirectJSONViewDecodable, Equatable {
     @usableFromInline
     let start: UnsafePointer<UInt8>

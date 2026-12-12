@@ -86,6 +86,11 @@ let pow10Table: InlineArray<23, Double> = [
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ]
 
+@usableFromInline
+let floatPow10Table: InlineArray<11, Float> = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
+]
+
 @inlinable
 @inline(__always)
 func simd16MaskBits(_ mask: SIMDMask<SIMD16<Int8>>) -> UInt64 {
@@ -855,13 +860,27 @@ public struct _DirectJSONParser: ~Copyable {
                 return _DirectJSONKeySlice(start: keyStart, count: count, hasEscape: hasEscape)
             }
             if b == 0x5C {
+                let beforeMask = (bits &- 1) & ~bits
+                if (simd16HighByteBits(v) & beforeMask) != 0 {
+                    orVec = SIMD16<UInt8>(repeating: 0x80)
+                }
                 hasEscape = true
                 p = p.advanced(by: 1)
                 guard p < end else {
                     cur = p
                     try failEOF()
                 }
+                let esc = p.pointee
                 p = p.advanced(by: 1)
+                switch esc {
+                case 0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74:
+                    continue
+                case 0x75:
+                    _ = try Self.parseUnicodeEscape(ptr: &p, limit: end, errorOffset: base.distance(to: p))
+                default:
+                    cur = p
+                    try failInvalidEscape(offset: base.distance(to: p) - 1)
+                }
                 continue
             }
             cur = p
@@ -889,7 +908,17 @@ public struct _DirectJSONParser: ~Copyable {
                     cur = p
                     try failEOF()
                 }
+                let esc = p.pointee
                 p = p.advanced(by: 1)
+                switch esc {
+                case 0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74:
+                    continue
+                case 0x75:
+                    _ = try Self.parseUnicodeEscape(ptr: &p, limit: end, errorOffset: base.distance(to: p))
+                default:
+                    cur = p
+                    try failInvalidEscape(offset: base.distance(to: p) - 1)
+                }
                 continue
             }
             if b < 0x20 {
@@ -1199,6 +1228,10 @@ public struct _DirectJSONParser: ~Copyable {
                 return JSONStringSlice(start: start, count: count, hasEscape: hasEscape)
             }
             if b == 0x5C {
+                let beforeMask = (bits &- 1) & ~bits
+                if (simd16HighByteBits(v) & beforeMask) != 0 {
+                    orVec = SIMD16<UInt8>(repeating: 0x80)
+                }
                 hasEscape = true
                 p = p.advanced(by: 1)
                 guard p < end else {
@@ -1835,6 +1868,8 @@ public struct _DirectJSONParser: ~Copyable {
                 if d > 9 { break }
                 if absExp < 100_000 {
                     absExp = absExp &* 10 &+ Int(d)
+                } else {
+                    needsFallback = true
                 }
                 p = p.advanced(by: 1)
             }
@@ -1880,6 +1915,236 @@ public struct _DirectJSONParser: ~Copyable {
         let len = start.distance(to: rawEnd)
         let str = makeStringFromValidUTF8(start, count: len)
         guard let result = Double(str) else {
+            try failInvalidNumber(offset: errorOffset)
+        }
+        if !result.isFinite {
+            try failNumberOverflow(offset: errorOffset)
+        }
+        return result
+    }
+
+    @inlinable
+    @inline(__always)
+    public mutating func parseFloat() throws(DirectJSONError) -> Float {
+        let first = peekNonWhitespaceByte()
+        let p0 = cur
+        if p0 < end {
+            let d0 = first &- 0x31
+            if d0 < 9 { // '1'...'9'
+                var mantissa = UInt32(d0 &+ 1)
+                var digits = 1
+                var p = p0.advanced(by: 1)
+                while p < end {
+                    let d = p.pointee &- 0x30
+                    if d > 9 { break }
+                    if digits >= 7 {
+                        return try parseFloatSlow()
+                    }
+                    mantissa = mantissa &* 10 &+ UInt32(d)
+                    digits &+= 1
+                    p = p.advanced(by: 1)
+                }
+                if p < end && p.pointee == 0x2E { // '.'
+                    p = p.advanced(by: 1)
+                    guard p < end else {
+                        return try parseFloatSlow()
+                    }
+                    let firstFrac = p.pointee &- 0x30
+                    guard firstFrac <= 9 else {
+                        return try parseFloatSlow()
+                    }
+                    var fracDigits = 0
+                    while p < end {
+                        let d = p.pointee &- 0x30
+                        if d > 9 { break }
+                        if digits >= 7 {
+                            return try parseFloatSlow()
+                        }
+                        mantissa = mantissa &* 10 &+ UInt32(d)
+                        digits &+= 1
+                        fracDigits &+= 1
+                        p = p.advanced(by: 1)
+                    }
+                    if p < end && (p.pointee == 0x65 || p.pointee == 0x45) {
+                        return try parseFloatSlow()
+                    }
+                    if fracDigits <= 10 {
+                        cur = p
+                        return Float(mantissa) / floatPow10Table[unchecked: fracDigits]
+                    }
+                    return try parseFloatSlow()
+                }
+                if p < end && (p.pointee == 0x65 || p.pointee == 0x45) {
+                    return try parseFloatSlow()
+                }
+                cur = p
+                return Float(mantissa)
+            }
+        }
+        return try parseFloatSlow()
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func parseFloatSlow() throws(DirectJSONError) -> Float {
+        let leading = peekNonWhitespaceByte()
+        guard cur < end else {
+            try failEOF()
+        }
+        var p = cur
+        let numStart = p
+        let startOffset = currentOffset
+
+        var isNegative = false
+        if leading == 0x2D { // '-'
+            isNegative = true
+            p = p.advanced(by: 1)
+            guard p < end else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+        }
+
+        var mantissa: UInt64 = 0
+        var significantDigits = 0
+        var extraIntDigits = 0
+        var fracScale = 0
+        var needsFallback = false
+
+        let first = p.pointee
+        if first == 0x30 { // '0'
+            p = p.advanced(by: 1)
+            if p < end {
+                let next = p.pointee
+                if next >= 0x30 && next <= 0x39 {
+                    cur = p
+                    try failInvalidNumber(offset: startOffset)
+                }
+            }
+        } else if first >= 0x31 && first <= 0x39 {
+            mantissa = UInt64(first &- 0x30)
+            significantDigits = 1
+            p = p.advanced(by: 1)
+            while p < end {
+                let d = p.pointee &- 0x30
+                if d > 9 { break }
+                if significantDigits < 19 {
+                    mantissa = mantissa &* 10 &+ UInt64(d)
+                    significantDigits &+= 1
+                } else {
+                    if d != 0 { needsFallback = true }
+                    extraIntDigits &+= 1
+                }
+                p = p.advanced(by: 1)
+            }
+        } else {
+            cur = p
+            try failInvalidNumber(offset: startOffset)
+        }
+
+        if p < end && p.pointee == 0x2E { // '.'
+            p = p.advanced(by: 1)
+            guard p < end else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+            let firstFrac = p.pointee &- 0x30
+            guard firstFrac <= 9 else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+            while p < end {
+                let d = p.pointee &- 0x30
+                if d > 9 { break }
+                if mantissa == 0 && d == 0 {
+                    fracScale &-= 1
+                } else if significantDigits < 19 {
+                    mantissa = mantissa &* 10 &+ UInt64(d)
+                    significantDigits &+= 1
+                    fracScale &-= 1
+                } else if d != 0 {
+                    needsFallback = true
+                }
+                p = p.advanced(by: 1)
+            }
+        }
+
+        var expVal = 0
+        if p < end && (p.pointee == 0x65 || p.pointee == 0x45) { // 'e' or 'E'
+            p = p.advanced(by: 1)
+            guard p < end else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+            var expNegative = false
+            if p.pointee == 0x2D {
+                expNegative = true
+                p = p.advanced(by: 1)
+            } else if p.pointee == 0x2B {
+                p = p.advanced(by: 1)
+            }
+            guard p < end else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+            let firstExp = p.pointee &- 0x30
+            guard firstExp <= 9 else {
+                cur = p
+                try failInvalidNumber(offset: startOffset)
+            }
+            var absExp = 0
+            while p < end {
+                let d = p.pointee &- 0x30
+                if d > 9 { break }
+                if absExp < 100_000 {
+                    absExp = absExp &* 10 &+ Int(d)
+                } else {
+                    needsFallback = true
+                }
+                p = p.advanced(by: 1)
+            }
+            expVal = expNegative ? -absExp : absExp
+        }
+
+        cur = p
+
+        if mantissa == 0 {
+            return isNegative ? -0.0 : 0.0
+        }
+
+        let totalExp10 = fracScale &+ extraIntDigits &+ expVal
+        if !needsFallback && mantissa < 16_777_216 && totalExp10 >= -10 && totalExp10 <= 10 {
+            var value = Float(mantissa)
+            if totalExp10 > 0 {
+                value *= floatPow10Table[unchecked: totalExp10]
+            } else if totalExp10 < 0 {
+                value /= floatPow10Table[unchecked: -totalExp10]
+            }
+            return isNegative ? -value : value
+        }
+
+        if !needsFallback,
+           let value = parseFloatEiselLemire(
+               mantissa: mantissa,
+               exp10: totalExp10,
+               isNegative: isNegative
+           ) {
+            return value
+        }
+
+        return try parseFloatFallback(start: numStart, end: p, errorOffset: startOffset)
+    }
+
+    @usableFromInline
+    @inline(never)
+    func parseFloatFallback(
+        start: UnsafePointer<UInt8>,
+        end rawEnd: UnsafePointer<UInt8>,
+        errorOffset: Int
+    ) throws(DirectJSONError) -> Float {
+        let len = start.distance(to: rawEnd)
+        let str = makeStringFromValidUTF8(start, count: len)
+        guard let result = Float(str) else {
             try failInvalidNumber(offset: errorOffset)
         }
         if !result.isFinite {
@@ -2339,6 +2604,10 @@ public struct _DirectJSONParser: ~Copyable {
                 return
             }
             if b == 0x5C {
+                let beforeMask = (bits &- 1) & ~bits
+                if (simd16HighByteBits(v) & beforeMask) != 0 {
+                    orVec = SIMD16<UInt8>(repeating: 0x80)
+                }
                 p = p.advanced(by: 1)
                 guard p < end else {
                     cur = p

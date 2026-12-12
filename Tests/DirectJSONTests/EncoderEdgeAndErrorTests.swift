@@ -64,7 +64,12 @@ struct EncoderEdgeAndErrorTests {
 
     @Test
     func outOfRangeAndNonFiniteDatesRejected() {
-        for badDate in [Date(timeIntervalSince1970: -70_000_000_000), Date(timeIntervalSince1970: 300_000_000_000)] {
+        for badDate in [
+            Date(timeIntervalSince1970: -70_000_000_000),
+            Date(timeIntervalSince1970: 300_000_000_000),
+            Date(timeIntervalSince1970: 1e20),
+            Date(timeIntervalSince1970: -1e20),
+        ] {
             #expect(throws: DirectJSONError.invalidValue(offset: 0)) { _ = try encoder.encode(badDate) }
         }
         #expect(throws: DirectJSONError.nonConformingFloat) {

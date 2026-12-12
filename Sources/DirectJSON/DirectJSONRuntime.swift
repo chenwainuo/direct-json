@@ -375,6 +375,9 @@ public enum _DirectJSONRuntime {
         guard ti.isFinite else {
             throw .nonConformingFloat
         }
+        guard ti >= -62_167_219_200.0 && ti < 253_402_300_800.0 else {
+            try failInvalidValue(offset: 0)
+        }
         let floored = floor(ti)
         var wholeSeconds = Int64(floored)
         var millis = Int((ti - floored) * 1000.0 + 0.5)

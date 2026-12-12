@@ -126,6 +126,20 @@ struct NumberAndStringEdgeTests {
                 }
             }
         }
+
+        // Invalid UTF-8 appearing *before* a backslash escape in the same 16-byte SIMD chunk
+        let padding = Array(repeating: UInt8(ascii: "z"), count: 24)
+        let badBeforeEscapeStr = [UInt8(ascii: "\""), 0x61, 0xFF, 0x5C, 0x6E] + padding + [UInt8(ascii: "\"")]
+        #expect(throws: DirectJSONError.self) { _ = try decoder.decode(String.self, from: Data(badBeforeEscapeStr)) }
+        #expect(throws: (any Error).self) {
+            try decoder.withDecoded(JSONStringSlice.self, from: Data(badBeforeEscapeStr)) { _ in }
+        }
+        let badBeforeEscapeUnknownObj = Array("{\"unknown\":".utf8) + badBeforeEscapeStr + Array(",\"owned\":\"ok\",\"slice\":\"x\"}".utf8)
+        #expect(throws: (any Error).self) {
+            try decoder.withDecoded(StringEdgeModel.self, from: Data(badBeforeEscapeUnknownObj)) { _ in }
+        }
+        let badBeforeEscapeKeyObj = [UInt8(ascii: "{")] + badBeforeEscapeStr + Array(":1}".utf8)
+        #expect(throws: DirectJSONError.self) { _ = try decoder.decode([String: Int].self, from: Data(badBeforeEscapeKeyObj)) }
     }
 
     // MARK: - Integer Boundaries & Digit Length Edges
@@ -231,6 +245,13 @@ struct NumberAndStringEdgeTests {
 
         #expect(throws: DirectJSONError.self) { _ = try decoder.decode(Double.self, from: "1e+999999") }
         #expect(throws: DirectJSONError.self) { _ = try decoder.decode(Double.self, from: "1e309") }
+
+        // Direct Float parsing avoids Double->Float double-rounding & handles Eisel-Lemire + overflow
+        #expect(try decoder.decode(Float.self, from: "16777217.000000001").bitPattern == Float(16777218.0).bitPattern)
+        #expect(try decoder.decode(Float.self, from: "7.038531e-26").bitPattern == Float("7.038531e-26")!.bitPattern)
+        #expect(try decoder.decode(Float.self, from: "-0.0").bitPattern == (-0.0 as Float).bitPattern)
+        #expect(try decoder.decode(Float.self, from: "1.40129846e-45").bitPattern == Float.leastNonzeroMagnitude.bitPattern)
+        #expect(try decoder.decode(Float.self, from: "3.4028235e38").bitPattern == Float.greatestFiniteMagnitude.bitPattern)
     }
 
     @Test(arguments: ["01.5", "-01.5", "+1.5", ".5", "-.5", "1.", "1.e2", "1e", "1e+", "1e-", "1e+-2", "NaN", "inf", "Infinity"])

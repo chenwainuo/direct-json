@@ -132,11 +132,27 @@ struct FastFloatAndSIMDSkipTests {
             #expect(Double(json)?.bitPattern == d.bitPattern)
         }
 
-        for _ in 0..<1_000 {
+        #expect(try encoder.encodeToString(Float(0.1)) == "0.1")
+        #expect(try encoder.encodeToString(Float(19.99)) == "19.99")
+        #expect(try encoder.encodeToString(Float(-0.0)) == "-0.0")
+        #expect(try encoder.encodeToString(Float(0.0)) == "0.0")
+
+        var floatSpecials: [Float] = [
+            0.0, -0.0, 1.0, -1.0, 0.1, 0.2, 0.3, 19.99,
+            .pi, .leastNormalMagnitude, -.leastNormalMagnitude,
+            .leastNonzeroMagnitude, -.leastNonzeroMagnitude,
+            .greatestFiniteMagnitude, -.greatestFiniteMagnitude,
+        ]
+        for _ in 0..<2_000 {
             let f = Float(bitPattern: UInt32(truncatingIfNeeded: rng.next()))
-            if !f.isFinite { continue }
+            if f.isFinite {
+                floatSpecials.append(f)
+            }
+        }
+        for f in floatSpecials {
             let json = try encoder.encodeToString(f)
             #expect(try decoder.decode(Float.self, from: json).bitPattern == f.bitPattern)
+            #expect(Float(json)?.bitPattern == f.bitPattern)
         }
     }
 

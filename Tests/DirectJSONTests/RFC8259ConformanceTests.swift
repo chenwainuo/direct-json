@@ -69,6 +69,12 @@ struct SliceOnlyHolder {
     let text: JSONStringSlice
 }
 
+@DirectJSON
+struct DeepZeroRewindNode: Equatable {
+    let children: [DeepZeroRewindNode]
+    let trailingOpt: Int?
+}
+
 @Suite
 struct RFC8259ConformanceTests {
     private let decoder = DirectJSONDecoder()
@@ -306,5 +312,28 @@ struct RFC8259ConformanceTests {
         } else {
             Issue.record("Expected missingRequiredField, got \(String(describing: err))")
         }
+    }
+
+    @Test
+    func zeroRewindNestedRecursionAndExactPrescan() throws {
+        // 35 levels deep where trailing optional field is omitted at every level (previously 2^35 work).
+        var json = #"{"children":[]}"#
+        for _ in 0..<35 {
+            json = #"{"children":[\#(json)]}"#
+        }
+        var node = try decoder.decode(DeepZeroRewindNode.self, from: json)
+        var depth = 0
+        while let child = node.children.first {
+            #expect(node.trailingOpt == nil)
+            depth += 1
+            node = child
+        }
+        #expect(depth == 35)
+
+        // exactPrescan retains exact capacity when trailing optional field is omitted.
+        let prescanDec = DirectJSONDecoder(configuration: .init(arrayAllocationStrategy: .exactPrescan))
+        let arrJSON = #"{"children":[{"children":[],"trailingOpt":1},{"children":[],"trailingOpt":2},{"children":[],"trailingOpt":3}]}"#
+        let parsed = try prescanDec.decode(DeepZeroRewindNode.self, from: arrJSON)
+        #expect(parsed.children.capacity == Array<DeepZeroRewindNode>(capacity: 3) { _ in }.capacity)
     }
 }

@@ -323,19 +323,24 @@ public struct JSONWriter: ~Copyable {
                 return
             }
 
-            // Short string / tail (1...15 bytes): page-safe speculative SIMD16 load+store.
-            if (UInt(bitPattern: p) & 0xFFF) <= 4080 {
-                let v = UnsafeRawPointer(p).loadUnaligned(as: SIMD16<UInt8>.self)
-                UnsafeMutableRawPointer(dptr).storeBytes(of: v, as: SIMD16<UInt8>.self)
-                let mask = (UInt64(1) &<< (rem &<< 2)) &- 1
-                let bits = simd16StringSpecialBits(v) & mask
-                if bits == 0 {
-                    dptr = dptr.advanced(by: rem)
-                    dptr.pointee = 0x22
-                    count = buffer.distance(to: dptr) &+ 1
-                    return
+            // Short string / tail (1...15 bytes): strictly in-bounds SWAR 8B + 4B + scalar tail.
+            if rem >= 8 {
+                let rawWord = UnsafeRawPointer(p).loadUnaligned(as: UInt64.self)
+                UnsafeMutableRawPointer(dptr).storeBytes(of: rawWord, as: UInt64.self)
+                let w = rawWord.littleEndian
+                let eqQ = w ^ 0x2222_2222_2222_2222
+                let eqB = w ^ 0x5C5C_5C5C_5C5C_5C5C
+                let special =
+                    (((eqQ &- 0x0101_0101_0101_0101) & ~eqQ)
+                    | ((eqB &- 0x0101_0101_0101_0101) & ~eqB)
+                    | ((w &- 0x2020_2020_2020_2020) & ~w))
+                    & 0x8080_8080_8080_8080
+                if special == 0 {
+                    p = p.advanced(by: 8)
+                    dptr = dptr.advanced(by: 8)
+                    continue
                 }
-                let idx = bits.trailingZeroBitCount &>> 2
+                let idx = special.trailingZeroBitCount &>> 3
                 p = p.advanced(by: idx)
                 dptr = dptr.advanced(by: idx)
                 count = buffer.distance(to: dptr)
@@ -346,7 +351,34 @@ public struct JSONWriter: ~Copyable {
                 continue
             }
 
-            // Page-crossing tail (<= 15 bytes): scalar fallback.
+            if rem >= 4 {
+                let rawWord = UnsafeRawPointer(p).loadUnaligned(as: UInt32.self)
+                UnsafeMutableRawPointer(dptr).storeBytes(of: rawWord, as: UInt32.self)
+                let w = rawWord.littleEndian
+                let eqQ = w ^ 0x2222_2222
+                let eqB = w ^ 0x5C5C_5C5C
+                let special =
+                    (((eqQ &- 0x0101_0101) & ~eqQ)
+                    | ((eqB &- 0x0101_0101) & ~eqB)
+                    | ((w &- 0x2020_2020) & ~w))
+                    & 0x8080_8080
+                if special == 0 {
+                    p = p.advanced(by: 4)
+                    dptr = dptr.advanced(by: 4)
+                    continue
+                }
+                let idx = special.trailingZeroBitCount &>> 3
+                p = p.advanced(by: idx)
+                dptr = dptr.advanced(by: idx)
+                count = buffer.distance(to: dptr)
+                writeEscapedByte(p.pointee)
+                p = p.advanced(by: 1)
+                ensureCapacity(p.distance(to: end) &+ 34)
+                dptr = buffer.advanced(by: count)
+                continue
+            }
+
+            // Remaining 1...3 bytes: scalar fallback.
             while p < end {
                 let b = p.pointee
                 if b == 0x22 || b == 0x5C || b < 0x20 {
@@ -545,6 +577,15 @@ public struct JSONWriter: ~Copyable {
                 }
             }
         }
+    }
+
+    @inlinable
+    @inline(__always)
+    public borrowing func withSpan<R>(_ body: (Span<UInt8>) throws -> R) throws -> R {
+        let span = Span<UInt8>(
+            _unsafeElements: UnsafeBufferPointer(start: UnsafePointer(buffer), count: count)
+        )
+        return try body(span)
     }
 
     @inlinable

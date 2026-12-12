@@ -106,6 +106,22 @@ enum IntCodeEnum: Int, Equatable {
     case fortyTwo = 42
 }
 
+@DirectJSON
+enum ScaleRatioEnum: Double, Equatable {
+    case half = 0.5
+    case full = 1.0
+}
+
+@DirectJSON
+enum EmptyTagEnum: Equatable {}
+
+@DirectJSON(unknownKeys: .reject)
+struct InitializedLetRoundTrip: Equatable {
+    let version: Int = 2
+    let label = "fixed"
+    let payload: String
+}
+
 @DirectJSON(keys: .snakeCase, unknownKeys: .reject)
 enum ActionPayload: Equatable {
     case ping
@@ -267,6 +283,16 @@ struct ModernAPITests {
         #expect(try decoder.decode(IntCodeEnum.self, from: "42") == .fortyTwo)
         #expect(throws: DirectJSONError.self) { _ = try decoder.decode(IntCodeEnum.self, from: "99") }
 
+        let enc = DirectJSONEncoder()
+        #expect(try enc.encodeToString(ScaleRatioEnum.half) == "0.5")
+        #expect(try decoder.decode(ScaleRatioEnum.self, from: "1.0") == .full)
+        #expect(throws: DirectJSONError.self) { _ = try decoder.decode(ScaleRatioEnum.self, from: "2.5") }
+
+        let initLet = InitializedLetRoundTrip(payload: "hello")
+        let initLetJSON = try enc.encodeToString(initLet)
+        #expect(initLetJSON == #"{"version":2,"label":"fixed","payload":"hello"}"#)
+        #expect(try decoder.decode(InitializedLetRoundTrip.self, from: initLetJSON) == initLet)
+
         #expect(try decoder.decode(ActionPayload.self, from: #""ping""#) == .ping)
         #expect(try decoder.decode(ActionPayload.self, from: #"{"ping":{}}"#) == .ping)
         #expect(try decoder.decode(ActionPayload.self, from: #"{"log_message":"hi"}"#) == .logMessage("hi"))
@@ -401,6 +427,16 @@ struct ModernAPITests {
 
         #expect(throws: DirectJSONError.self) {
             try decoder.forEachElement(of: StrictModel.self, atKey: "missing", from: Data(wrapped.utf8)) { _ in }
+        }
+
+        // Trailing keys after matched array key must still validate escapes and UTF-8.
+        let badTrailingKeyEscape = Data(#"{"items":[{"a":1,"b":"x"}],"bad\x":"tail"}"#.utf8)
+        #expect(throws: DirectJSONError.self) {
+            try decoder.forEachElement(of: StrictModel.self, atKey: "items", from: badTrailingKeyEscape) { _ in }
+        }
+        let badTrailingKeyUTF8 = Data(#"{"items":[{"a":1,"b":"x"}],""#.utf8) + Data([0xFF]) + Data(#"":1}"#.utf8)
+        #expect(throws: DirectJSONError.self) {
+            try decoder.forEachElement(of: StrictModel.self, atKey: "items", from: badTrailingKeyUTF8) { _ in }
         }
     }
 

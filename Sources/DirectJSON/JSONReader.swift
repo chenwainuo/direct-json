@@ -107,7 +107,7 @@ public struct JSONReader: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func readFloat() throws(DirectJSONError) -> Float {
-        Float(try parser.pointee.parseDouble())
+        try parser.pointee.parseFloat()
     }
 
     @inlinable

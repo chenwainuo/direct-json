@@ -92,13 +92,15 @@ public struct DirectJSONEncoder: Sendable {
             }
             return
         }
-        if buffer.count < 1024 {
+        let targetCap = est &+ (est &>> 3) &+ 64
+        if buffer.capacity < targetCap {
             buffer = try encodeToBytes(value)
             return
         }
 
-        // Grow warm buffer slightly above its previous size so trailing string +34B reserves stay in-place.
-        buffer.append(contentsOf: repeatElement(0, count: 64))
+        if buffer.count < targetCap {
+            buffer.append(contentsOf: repeatElement(0, count: targetCap &- buffer.count))
+        }
         var written = 0
         var spilled: (UnsafeMutablePointer<UInt8>, Int)? = nil
         do {
@@ -149,18 +151,12 @@ public struct DirectJSONEncoder: Sendable {
             return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 1024) { stackBuf in
                 var writer = JSONWriter(stackBuffer: stackBuf)
                 try value.encode(to: &writer)
-                let span = Span<UInt8>(
-                    _unsafeElements: UnsafeBufferPointer(start: UnsafePointer(writer.buffer), count: writer.count)
-                )
-                return try body(span)
+                return try writer.withSpan(body)
             }
         } else {
             var writer = JSONWriter(initialCapacity: est &+ (est &>> 3))
             try value.encode(to: &writer)
-            let span = Span<UInt8>(
-                _unsafeElements: UnsafeBufferPointer(start: UnsafePointer(writer.buffer), count: writer.count)
-            )
-            return try body(span)
+            return try writer.withSpan(body)
         }
     }
 

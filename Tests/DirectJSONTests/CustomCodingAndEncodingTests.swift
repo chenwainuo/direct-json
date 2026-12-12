@@ -242,6 +242,16 @@ struct CustomCodingAndEncodingTests {
         let bag = try decoder.decode(DynamicPairBag.self, from: bagInput)
         #expect(bag == DynamicPairBag(entries: ["alpha": 10, "beta": 25]))
         #expect(try encoder.encodeToString(bag) == #"{"alpha":10,"beta":25}"#)
+
+        struct FloatBox: DirectJSONCustomDecodable {
+            let value: Float
+            init(from reader: inout JSONReader) throws(DirectJSONError) {
+                self.value = try reader.readFloat()
+            }
+        }
+        #expect(throws: DirectJSONError.numberOverflow(offset: 0)) {
+            _ = try decoder.decode(FloatBox.self, from: "1e100")
+        }
     }
 
     @Test
@@ -425,5 +435,33 @@ struct CustomCodingAndEncodingTests {
         let longEscaped = String(repeating: "abc\"\\def\n", count: 60)
         let encLong = try encoder.encodeToString(longEscaped)
         #expect(try decoder.decode(String.self, from: encLong) == longEscaped)
+
+        // Short strings 0...32 bytes with specials at every offset exercise SWAR 8B/4B/scalar tails.
+        for len in 0...32 {
+            for pos in 0..<max(1, len) {
+                var bytes = [UInt8](repeating: UInt8(ascii: "a"), count: len)
+                if len > 0 {
+                    bytes[pos] = (pos % 3 == 0) ? 0x22 : ((pos % 3 == 1) ? 0x5C : 0x0A)
+                }
+                let s = String(decoding: bytes, as: UTF8.self)
+                let encoded = try encoder.encodeToBytes(s)
+                #expect(try decoder.decode(String.self, from: encoded) == s)
+            }
+        }
+
+        // Pre-reserved capacity in encode(_:into:) keeps caller buffer without reallocating.
+        var preReserved: [UInt8] = []
+        preReserved.reserveCapacity(100_000)
+        let initialCap = preReserved.capacity
+        let largeItems = (0..<200).map { "item-\($0)-0123456789abcdef" }
+        try encoder.encode(largeItems, into: &preReserved)
+        #expect(preReserved.capacity == initialCap)
+        #expect(try decoder.decode([String].self, from: preReserved) == largeItems)
+
+        // Transitioning warm buffer from small (<1024B) back to large (>1024B) preserves capacity.
+        try encoder.encode("tiny", into: &preReserved)
+        #expect(preReserved.capacity == initialCap)
+        try encoder.encode(largeItems, into: &preReserved)
+        #expect(preReserved.capacity == initialCap)
     }
 }

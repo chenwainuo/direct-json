@@ -59,6 +59,62 @@ func parseDoubleEiselLemire(
     return Double(bitPattern: bits)
 }
 
+@inlinable
+@inline(__always)
+func parseFloatEiselLemire(
+    mantissa: UInt64,
+    exp10: Int,
+    isNegative: Bool
+) -> Float? {
+    guard mantissa != 0, exp10 >= -45, exp10 <= 38 else {
+        return nil
+    }
+
+    let lz = mantissa.leadingZeroBitCount
+    let w = mantissa &<< lz
+    let factor = fastFloatPow10Table128[unchecked: exp10 &+ 342]
+
+    let (pHi, pLo) = w.multipliedFullWidth(by: factor.hi)
+    let (p2Hi, _) = w.multipliedFullWidth(by: factor.lo)
+    let (sumLo, carry) = pLo.addingReportingOverflow(p2Hi)
+    if carry && pHi == UInt64.max {
+        return nil
+    }
+    let upper = carry ? (pHi &+ 1) : pHi
+
+    let upperBit = Int(upper &>> 63)
+    var power2 = upperBit &+ ((217_706 &* exp10) >> 16) &+ 63 &+ 127 &- lz
+    if power2 <= 0 || power2 >= 255 {
+        return nil
+    }
+
+    let shift = 38 &+ upperBit
+    var mant = upper &>> shift
+    let lowMask = (UInt64(1) &<< shift) &- 1
+    let lowPart = upper & lowMask
+
+    if ((mant & 1) == 1 && lowPart == 0 && sumLo <= 2)
+        || (lowPart == lowMask && sumLo >= UInt64.max &- 2)
+    {
+        return nil
+    }
+
+    mant &+= (mant & 1)
+    mant &>>= 1
+    if mant >= (UInt64(1) &<< 24) {
+        mant &>>= 1
+        power2 &+= 1
+        if power2 >= 255 {
+            return nil
+        }
+    }
+    mant &= ~(UInt64(1) &<< 23)
+
+    let signBit: UInt32 = isNegative ? (UInt32(1) &<< 31) : 0
+    let bits = signBit | (UInt32(power2) &<< 23) | UInt32(truncatingIfNeeded: mant)
+    return Float(bitPattern: bits)
+}
+
 // MARK: - Ryu d2s Formatting
 
 @inlinable
@@ -283,11 +339,22 @@ public func formatDoubleRyu(_ value: Double, into writer: inout JSONWriter) {
         e2 = ieeeExponent &- 1023 &- 52 &- 2
         m2 = (UInt64(1) &<< 52) | ieeeMantissa
     }
+    let mmShift: UInt32 = (ieeeMantissa != 0 || ieeeExponent <= 1) ? 1 : 0
+    formatRyuCore(ieeeSign: ieeeSign, m2: m2, e2: e2, mmShift: mmShift, into: &writer)
+}
 
+@inlinable
+@inline(__always)
+func formatRyuCore(
+    ieeeSign: Bool,
+    m2: UInt64,
+    e2: Int,
+    mmShift: UInt32,
+    into writer: inout JSONWriter
+) {
     let even = (m2 & 1) == 0
     let acceptBounds = even
     let mv = 4 &* m2
-    let mmShift: UInt32 = (ieeeMantissa != 0 || ieeeExponent <= 1) ? 1 : 0
 
     var vr: UInt64 = 0
     var vp: UInt64 = 0
@@ -585,7 +652,30 @@ public func formatDoubleRyu(_ value: Double, into writer: inout JSONWriter) {
 }
 
 @inlinable
-@inline(__always)
 public func formatFloatRyu(_ value: Float, into writer: inout JSONWriter) {
-    formatDoubleRyu(Double(value), into: &writer)
+    let bits = value.bitPattern
+    let ieeeSign = (bits &>> 31) != 0
+    let ieeeMantissa = bits & ((UInt32(1) &<< 23) &- 1)
+    let ieeeExponent = Int((bits &>> 23) & 0xFF)
+
+    if ieeeExponent == 0 && ieeeMantissa == 0 {
+        if ieeeSign {
+            writer.writeStaticBytes("-0.0")
+        } else {
+            writer.writeStaticBytes("0.0")
+        }
+        return
+    }
+
+    let e2: Int
+    let m2: UInt64
+    if ieeeExponent == 0 {
+        e2 = 1 &- 127 &- 23 &- 2
+        m2 = UInt64(ieeeMantissa)
+    } else {
+        e2 = ieeeExponent &- 127 &- 23 &- 2
+        m2 = (UInt64(1) &<< 23) | UInt64(ieeeMantissa)
+    }
+    let mmShift: UInt32 = (ieeeMantissa != 0 || ieeeExponent <= 1) ? 1 : 0
+    formatRyuCore(ieeeSign: ieeeSign, m2: m2, e2: e2, mmShift: mmShift, into: &writer)
 }

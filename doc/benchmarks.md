@@ -19,7 +19,7 @@ All multipliers in the throughput tables below are relative to **`Codable` (`1.0
 | :--- | :---: | :---: | :---: | :--- | :---: |
 | **Small Struct** | 0.21 KB | 54 (1.0x) | 353 (6.5x) | **1731 (32.1x)** | 768 (14.2x) |
 | **Shared-Prefix (16 keys)** | 0.49 KB | 75 (1.0x) | 306 (4.1x) | **1615 (21.5x)** | 996 (13.3x) |
-| **Medium Nested Feed** | 13.78 KB | 39 (1.0x) | 211 (5.4x) | **871 (22.3x)** / **1142 (29.3x)** | 549 (14.1x) / 636 (16.3x) |
+| **Medium Nested Feed** | 13.78 KB | 39 (1.0x) | 211 (5.4x) | **910 (23.3x)** / **1354 (34.7x)** | 549 (14.1x) / 636 (16.3x) |
 | **Large Array (5k items)** | 572 KB | 58 (1.0x) | 289 (5.0x) | **1202 (20.7x)** / **3689 (63.6x)** / **3581 (61.7x)** | 743 (12.8x) / 976 (16.8x) |
 | **Sparse Projection (1.5k)** | 775 KB | 120 (1.0x) | 341 (2.8x) | **1389 (11.6x)** / **1548 (12.9x)** / **1914\* (16.0x)** | 777 (6.5x) / 790 (6.6x) |
 
@@ -42,7 +42,7 @@ All multipliers in the throughput tables below are relative to **`Codable` (`1.0
 
 | Benchmark | Size | Baseline / Mode | **DirectJSON** | Notes |
 | :--- | :---: | :--- | :--- | :--- |
-| **Pretty Medium Feed** | 24.15 KB | Codable `75 MB/s (1.0x)` · swift-serialization `364 MB/s (4.9x)` | **974 MB/s (13.0x)** | Inline `\n` + space indentation skipping |
+| **Pretty Medium Feed** | 24.15 KB | Codable `69 MB/s (1.0x)` · swift-serialization `353 MB/s (5.1x)` | **1007 MB/s (14.6x)** | Inline `\n` + space indentation skipping |
 | **Out-of-Order Feed** | 13.78 KB | Codable `42 MB/s (1.0x)` · swift-serialization `212 MB/s (5.0x)` | **723 MB/s (17.2x)** | Radix Trie `switch` + fused `readKeySliceAndColon` |
 | **Repeated-String Logs (5k)** | 810.5 KB | `stringInterning: false` = `928 MB/s` | **2500 MB/s** *(`2.70x`)* | `stringInterning: true` on `>= 16 B` strings |
 | **Sparse Stream Skip (1.5k)** | 775.0 KB | Strict Skip = `1558 MB/s` | **1914 MB/s** *(`1.23x`)* | `fastSkipUnknownValues: true` (64-byte NEON) |
@@ -95,7 +95,7 @@ The table below reports decode throughput (`MB/s`), allocated Swift `ContiguousA
 | **Large Array 5k (ZeroCopy)** | 572.1 KB | 312.5 KB | **3638 MB/s** · 383.9 KB (`6143/5000`) | 2089 MB/s · **319.9 KB** (`5119/5000`) |
 | **Sparse Proj 1.5k (Owned)** | 775.0 KB | 58.6 KB | **1413 MB/s** · 80.0 KB (`2047/1500`) | 1074 MB/s · **63.9 KB** (`1637/1500`) |
 | **Sparse Proj 1.5k (ZeroCopy)** | 775.0 KB | 58.6 KB | **1517 MB/s** · 80.0 KB (`2047/1500`) | 1163 MB/s · **63.9 KB** (`1637/1500`) |
-| **Medium Feed (Nested)** | 13.8 KB | 2.0 KB | **873 MB/s** · 3.0 KB (`38/25`) | 751 MB/s · **2.0 KB** (`25/25`) |
+| **Medium Feed (Nested)** | 13.8 KB | 2.0 KB | **1011 MB/s** · 3.0 KB (`38/25`) | 860 MB/s · **2.0 KB** (`25/25`) |
 | **Dense Ints (100k)** | 575.1 KB | 781.2 KB | **1248 MB/s** · 1.03 MB (`135164/100000`) | 993 MB/s · **784.0 KB** (`100348/100000`) |
 | **Skewed `[1, 1MB string]`** | 976.6 KB | 32 B | 14222 MB/s · 1.02 MB (`66558/2`) | 7705 MB/s · **32 B** (`2/2`) |
 | **Skewed `[50KB, 5k items]`** | 86.8 KB | 78.1 KB | **995 MB/s** · 96.0 KB (`6142/5001`) | 912 MB/s · **80.0 KB** (`5118/5001`) |
@@ -108,8 +108,9 @@ The table below reports decode throughput (`MB/s`), allocated Swift `ContiguousA
 
 ## Benchmarking Caveats & Fairness Notes
 
-- **Canonical Key Ordering in Fixtures**: The `Small Struct`, `Shared-Prefix`, `Medium Nested Feed`, and `Large Array` fixtures match property declaration order. That exercises DirectJSON's speculative SWAR fast path; payloads with reordered keys or extra whitespace between keys drop into the Radix Trie `switch` fallback, narrowing the gap against general-purpose parsers.
-- **Zero-Copy vs Owned Strings**: `DirectJSON (ZC Array / Stream)` uses `@DirectJSONView` + `JSONStringSlice` (`sonic-rs` zero-copy similarly borrows `&str`), avoiding per-string heap allocations that `Owned` decoders must pay.
+- **Canonical Key Ordering in Fixtures**: The `Small Struct`, `Shared-Prefix`, and `Large Array` fixtures match property declaration order (`Medium Nested Feed` places `note` before `items` on `OrderRecord`, so it exercises zero-rewind `_directJSONResume` continuation). Payloads with reordered keys or extra whitespace between keys enter `_directJSONResume` Radix Trie `switch` dispatch, narrowing the gap against general-purpose parsers.
+- **Zero-Copy vs Owned Strings**: `DirectJSON (ZC Array / Stream)` uses `@DirectJSONView` + `JSONStringSlice` (`sonic-rs` zero-copy similarly borrows `&str`), avoiding per-string heap allocations that `Owned` decoders must pay. Note that `JSONStringSlice` borrows via scoped raw pointers and must not escape its callback.
+- **Swift Small-String Optimization (SSO) & Fixture Profile vs `sonic-rs`**: Swift's 64-bit `String` stores `<= 15`-byte ASCII strings inline without `malloc`, whereas Rust `String` allocates on the heap for every non-empty string field. Additionally, the benchmark fixtures use unescaped ASCII strings and 0–4 fractional-digit `Double`s (hitting the 0–4 digit `Double` encoding fast path).
 - **Stack Buffer vs Heap Allocation in Small Encode**: For small payloads (`estimatedSize <= 1024 B`), `withEncodedSpan` encodes onto a stack `withUnsafeTemporaryAllocation` buffer and exposes a scoped `Span<UInt8>`, avoiding `malloc`/`free` overhead compared to returning an owned `Data` (`Codable`), `[UInt8]` (`swift-serialization`), or `Vec<u8>` (`sonic-rs`).
 
 ---

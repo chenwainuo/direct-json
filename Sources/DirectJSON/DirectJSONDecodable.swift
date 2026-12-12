@@ -311,6 +311,10 @@ public struct DirectJSONDecoder: Sendable {
         return try T(from: &parser)
     }
 
+    /// Extracts a zero-copy raw JSON slice at `path` for the duration of `body`.
+    ///
+    /// - Warning: The `RawJSONSlice` passed to `body` borrows the input buffer only for the
+    ///   duration of `body` and must not escape the closure.
     @inlinable
     public func withValue<R>(
         at path: [JSONPathSegment],
@@ -355,6 +359,10 @@ public struct DirectJSONDecoder: Sendable {
 
     // MARK: Scoped Zero-Copy View Decode (DirectJSONViewDecodable)
 
+    /// Decodes a zero-copy view `T` for the duration of `body`.
+    ///
+    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `T` borrow the input buffer
+    ///   only for the duration of `body` and must not escape the closure.
     @inlinable
     public func withDecoded<T: DirectJSONViewDecodable, R>(
         _ type: T.Type,
@@ -411,6 +419,10 @@ public struct DirectJSONDecoder: Sendable {
 
     // MARK: Streaming Array Decode
 
+    /// Streams elements of a top-level JSON array, yielding each zero-copy view to `body`.
+    ///
+    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `Element` borrow the input
+    ///   buffer only for the duration of `body` and must not escape the closure.
     @inlinable
     public func forEachElement<Element: DirectJSONViewDecodable>(
         of type: Element.Type,
@@ -551,6 +563,10 @@ public struct DirectJSONDecoder: Sendable {
 
     // MARK: Streaming NDJSON (Newline-Delimited JSON)
 
+    /// Streams lines of an NDJSON payload, yielding each decoded element or view to `body`.
+    ///
+    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `Element` borrow the input
+    ///   buffer only for the duration of `body` and must not escape the closure.
     @inlinable
     public func forEachLine<Element: DirectJSONViewDecodable>(
         of type: Element.Type,

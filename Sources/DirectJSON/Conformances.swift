@@ -66,13 +66,7 @@ extension Float: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let value = try parser.parseDouble()
-        let converted = Float(value)
-        guard converted.isFinite else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try parser.parseFloat()
     }
 
     @inlinable
