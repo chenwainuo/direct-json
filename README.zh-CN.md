@@ -25,7 +25,7 @@
 
 ```swift
 dependencies: [
-    .package(url: "path/to/DirectJSON", branch: "main"),
+    .package(url: "https://github.com/kemchenj/direct-json.git", branch: "main"),
 ]
 ```
 
