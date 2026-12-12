@@ -65,7 +65,7 @@ struct WideModel30 {
 }
 
 @DirectJSONView
-struct SliceOnlyHolder {
+struct SliceOnlyHolder: ~Escapable {
     let text: JSONStringSlice
 }
 
@@ -285,7 +285,8 @@ struct RFC8259ConformanceTests {
             ) { item in
                 seen.append(item.id)
                 if item.id == 2 {
-                    #expect(item.name.hasEscape)
+                    let hasEsc = item.name.hasEscape
+                    #expect(hasEsc)
                     let text = try item.name.toString()
                     #expect(text == "b\nc")
                     throw UserStop()

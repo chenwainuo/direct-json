@@ -21,43 +21,41 @@ extension DirectJSONCustomDecodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+        let witness = parser._witness
         var result: Self?
-        do {
-            try withUnsafeMutablePointer(to: &parser) { ptr in
-                var reader = JSONReader(parser: ptr)
-                result = try Self(from: &reader)
-            }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
+        var caught: DirectJSONError?
+        withUnsafeMutablePointer(to: &parser.core) { ptr in
+            var reader = JSONReader(core: ptr, witness: witness)
+            do throws(DirectJSONError) { result = try Self(from: &reader) } catch { caught = error }
         }
+        if let caught { throw caught }
         self = result!
     }
 }
 
-public struct JSONReader: ~Copyable {
+public struct JSONReader: ~Copyable, ~Escapable {
     @usableFromInline
-    let parser: UnsafeMutablePointer<_DirectJSONParser>
+    let core: UnsafeMutablePointer<_DirectJSONParserCore>
+
+    @usableFromInline
+    let _witness: _DirectJSONLifetimeWitness
 
     @inlinable
     @inline(__always)
-    init(parser: UnsafeMutablePointer<_DirectJSONParser>) {
-        self.parser = parser
+    @_lifetime(copy witness)
+    init(core: UnsafeMutablePointer<_DirectJSONParserCore>, witness: _DirectJSONLifetimeWitness) {
+        self.core = core
+        self._witness = witness
     }
 
     @inlinable
-    public var currentOffset: Int {
-        parser.pointee.currentOffset
-    }
+    public var currentOffset: Int { core.pointee.currentOffset }
 
     @inlinable
     @inline(__always)
     public mutating func peekValueKind() -> JSONValueKind {
-        let b = parser.pointee.peekNonWhitespaceByte()
-        if parser.pointee.remainingBytes == 0 {
-            return .eof
-        }
+        let b = core.pointee.peekNonWhitespaceByte()
+        if core.pointee.remainingBytes == 0 { return .eof }
         switch b {
         case 0x7B: return .object
         case 0x5B: return .array
@@ -71,15 +69,14 @@ public struct JSONReader: ~Copyable {
 
     @inlinable
     @inline(__always)
-    public mutating func readBool() throws(DirectJSONError) -> Bool {
-        try parser.pointee.parseBool()
-    }
+    public mutating func readBool() throws(DirectJSONError) -> Bool { try core.pointee.parseBool() }
 
     @inlinable
     @inline(__always)
     public mutating func readInt() throws(DirectJSONError) -> Int {
-        let offset = parser.pointee.currentOffset
-        let raw = try parser.pointee.parseInt64()
+        _ = core.pointee.peekNonWhitespaceByte()
+        let offset = core.pointee.currentOffset
+        let raw = try core.pointee.parseInt64()
         guard let converted = Int(exactly: raw) else {
             try _DirectJSONRuntime.failNumberOverflow(offset: offset)
         }
@@ -89,85 +86,113 @@ public struct JSONReader: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func readInt64() throws(DirectJSONError) -> Int64 {
-        try parser.pointee.parseInt64()
+        try core.pointee.parseInt64()
     }
 
     @inlinable
     @inline(__always)
     public mutating func readUInt64() throws(DirectJSONError) -> UInt64 {
-        try parser.pointee.parseUInt64()
+        try core.pointee.parseUInt64()
     }
 
     @inlinable
     @inline(__always)
     public mutating func readDouble() throws(DirectJSONError) -> Double {
-        try parser.pointee.parseDouble()
+        try core.pointee.parseDouble()
     }
 
     @inlinable
     @inline(__always)
     public mutating func readFloat() throws(DirectJSONError) -> Float {
-        try parser.pointee.parseFloat()
+        try core.pointee.parseFloat()
     }
 
     @inlinable
     @inline(__always)
     public mutating func readString() throws(DirectJSONError) -> String {
-        try parser.pointee.parseString()
+        try core.pointee.parseString()
     }
 
     @inlinable
     @inline(__always)
-    public mutating func readNull() -> Bool {
-        parser.pointee.consumeNullIfPresent()
+    public mutating func readNull() -> Bool { core.pointee.consumeNullIfPresent() }
+
+    @inlinable
+    @inline(__always)
+    public mutating func skipValue() throws(DirectJSONError) { try core.pointee.skipValue() }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(copy self)
+    public mutating func readStringSlice() throws(DirectJSONError) -> JSONStringSlice {
+        let (start, count, hasEscape) = try core.pointee.scanFastASCIIStringRange()
+        return JSONStringSlice(start: start, count: count, hasEscape: hasEscape, witness: _witness)
     }
 
     @inlinable
     @inline(__always)
-    public mutating func readValue<T: DirectJSONDecodable>(
-        _ type: T.Type = T.self
-    ) throws(DirectJSONError) -> T {
-        try T(from: &parser.pointee)
+    @_lifetime(copy self)
+    public mutating func readRawJSONSlice() throws(DirectJSONError) -> RawJSONSlice {
+        let (start, count) = try core.pointee.readRawValueRange()
+        return RawJSONSlice(start: start, count: count, witness: _witness)
     }
 
     @inlinable
     @inline(__always)
-    public mutating func readView<T: DirectJSONViewDecodable>(
-        _ type: T.Type = T.self
-    ) throws(DirectJSONError) -> T {
-        try T(from: &parser.pointee)
+    public mutating func readValue<T: DirectJSONDecodable>(_ type: T.Type = T.self)
+        throws(DirectJSONError) -> T
+    {
+        var parser = _DirectJSONParser(witness: _witness, core: core.move())
+        do throws(DirectJSONError) {
+            let value = try T(from: &parser)
+            core.initialize(to: parser.takeCore())
+            return value
+        } catch {
+            core.initialize(to: parser.takeCore())
+            throw error
+        }
+    }
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(copy self)
+    public mutating func readView<T: DirectJSONViewDecodable & ~Escapable>(_ type: T.Type = T.self)
+        throws(DirectJSONError) -> T
+    {
+        var parser = _DirectJSONParser(witness: _witness, core: core.move())
+        do throws(DirectJSONError) {
+            let value = try T(from: &parser)
+            core.initialize(to: parser.takeCore())
+            return value
+        } catch {
+            core.initialize(to: parser.takeCore())
+            throw error
+        }
     }
 
     @inlinable
     @inline(__always)
     public mutating func readRawJSON() throws(DirectJSONError) -> RawJSON {
-        try RawJSON(from: &parser.pointee)
+        let (ptr, count) = try core.pointee.readRawValueRange()
+        return RawJSON(uncheckedValidJSON: Data(bytes: ptr, count: count))
     }
 
     @inlinable
     @inline(__always)
     public mutating func readJSONValue() throws(DirectJSONError) -> JSONValue {
-        try JSONValue(from: &parser.pointee)
+        try readValue(JSONValue.self)
     }
 
     @inlinable
-    @inline(__always)
-    public mutating func skipValue() throws(DirectJSONError) {
-        try parser.pointee.skipValue()
-    }
-
-    @inlinable
-    public mutating func readArray(
-        _ body: (inout JSONReader) throws(DirectJSONError) -> Void
-    ) throws(DirectJSONError) {
-        try parser.pointee.expectArrayStart()
-        if !parser.pointee.consumeArrayEndIfPresent() {
+    public mutating func readArray(_ body: (inout JSONReader) throws(DirectJSONError) -> Void)
+        throws(DirectJSONError)
+    {
+        try core.pointee.expectArrayStart()
+        if !core.pointee.consumeArrayEndIfPresent() {
             while true {
                 try body(&self)
-                if parser.pointee.consumeArrayEndIfPresent() {
-                    break
-                }
-                try parser.pointee.expectComma()
+                if core.pointee.consumeArrayEndIfPresent() { break }
+                try core.pointee.expectComma()
             }
         }
     }
@@ -176,16 +201,14 @@ public struct JSONReader: ~Copyable {
     public mutating func readObject(
         _ body: (_ key: String, _ value: inout JSONReader) throws(DirectJSONError) -> Void
     ) throws(DirectJSONError) {
-        try parser.pointee.expectObjectStart()
-        if !parser.pointee.consumeObjectEndIfPresent() {
+        try core.pointee.expectObjectStart()
+        if !core.pointee.consumeObjectEndIfPresent() {
             while true {
-                let key = try parser.pointee.parseString()
-                try parser.pointee.expectColon()
+                let key = try core.pointee.parseString()
+                try core.pointee.expectColon()
                 try body(key, &self)
-                if parser.pointee.consumeObjectEndIfPresent() {
-                    break
-                }
-                try parser.pointee.expectComma()
+                if core.pointee.consumeObjectEndIfPresent() { break }
+                try core.pointee.expectComma()
             }
         }
     }

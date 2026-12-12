@@ -28,29 +28,29 @@ public enum DirectJSONExpectedToken: UInt8, Sendable, Equatable, CustomStringCon
     }
 }
 
-public struct DirectJSONFieldName: @unchecked Sendable, Equatable, CustomStringConvertible, ExpressibleByStringLiteral {
+@usableFromInline
+let _directJSONEmptyFieldName: StaticString = ""
+
+public struct DirectJSONFieldName: @unchecked Sendable, Equatable, CustomStringConvertible,
+    ExpressibleByStringLiteral
+{
     @usableFromInline
     let ptr: UnsafePointer<UInt8>
 
     @inlinable
     public init(_ staticString: StaticString) {
-        self.ptr = staticString.utf8Start
+        self.ptr =
+            staticString.hasPointerRepresentation
+            ? staticString.utf8Start : _directJSONEmptyFieldName.utf8Start
     }
 
     @inlinable
-    public init(stringLiteral value: StaticString) {
-        self.ptr = value.utf8Start
-    }
+    public init(stringLiteral value: StaticString) { self.init(value) }
 
-    public var description: String {
-        String(cString: ptr)
-    }
+    public var description: String { String(cString: ptr) }
 
     public static func == (lhs: DirectJSONFieldName, rhs: DirectJSONFieldName) -> Bool {
-        if lhs.ptr == rhs.ptr {
-            return true
-        }
-        return lhs.description == rhs.description
+        lhs.ptr == rhs.ptr || lhs.description == rhs.description
     }
 }
 
@@ -71,30 +71,21 @@ public enum DirectJSONError: Error, Sendable, Equatable, CustomStringConvertible
 
     public var description: String {
         switch self {
-        case .unexpectedEOF:
-            "Unexpected end of JSON input"
-        case let .unexpectedByte(byte, expected, offset):
+        case .unexpectedEOF: "Unexpected end of JSON input"
+        case .unexpectedByte(let byte, let expected, let offset):
             "Unexpected byte 0x\(String(byte, radix: 16, uppercase: true)) at offset \(offset), expected \(expected)"
-        case let .invalidNumber(offset):
-            "Invalid JSON number at offset \(offset)"
-        case let .invalidString(offset):
-            "Invalid JSON string at offset \(offset)"
-        case let .invalidEscape(offset):
+        case .invalidNumber(let offset): "Invalid JSON number at offset \(offset)"
+        case .invalidString(let offset): "Invalid JSON string at offset \(offset)"
+        case .invalidEscape(let offset):
             "Invalid escape sequence in JSON string at offset \(offset)"
-        case let .invalidUTF8(offset):
-            "Invalid UTF-8 sequence at offset \(offset)"
-        case let .maxDepthExceeded(limit):
-            "Maximum JSON nesting depth (\(limit)) exceeded"
-        case let .missingRequiredField(field):
-            "Missing required field '\(field)'"
-        case let .trailingGarbage(offset):
-            "Trailing non-whitespace bytes at offset \(offset)"
-        case let .numberOverflow(offset):
+        case .invalidUTF8(let offset): "Invalid UTF-8 sequence at offset \(offset)"
+        case .maxDepthExceeded(let limit): "Maximum JSON nesting depth (\(limit)) exceeded"
+        case .missingRequiredField(let field): "Missing required field '\(field)'"
+        case .trailingGarbage(let offset): "Trailing non-whitespace bytes at offset \(offset)"
+        case .numberOverflow(let offset):
             "Numeric value out of representable range at offset \(offset)"
-        case let .unknownKey(offset):
-            "Unknown JSON key at offset \(offset)"
-        case let .invalidValue(offset):
-            "Invalid value at offset \(offset)"
+        case .unknownKey(let offset): "Unknown JSON key at offset \(offset)"
+        case .invalidValue(let offset): "Invalid value at offset \(offset)"
         case .nonConformingFloat:
             "Non-conforming floating-point value (NaN or Infinity) cannot be encoded in JSON"
         }
@@ -102,18 +93,11 @@ public enum DirectJSONError: Error, Sendable, Equatable, CustomStringConvertible
 
     public var byteOffset: Int? {
         switch self {
-        case .unexpectedEOF, .maxDepthExceeded, .missingRequiredField, .nonConformingFloat:
-            nil
-        case let .unexpectedByte(_, _, offset):
-            Int(offset)
-        case let .invalidNumber(offset),
-             let .invalidString(offset),
-             let .invalidEscape(offset),
-             let .invalidUTF8(offset),
-             let .trailingGarbage(offset),
-             let .numberOverflow(offset),
-             let .unknownKey(offset),
-             let .invalidValue(offset):
+        case .unexpectedEOF, .maxDepthExceeded, .missingRequiredField, .nonConformingFloat: nil
+        case .unexpectedByte(_, _, let offset): Int(offset)
+        case .invalidNumber(let offset), .invalidString(let offset), .invalidEscape(let offset),
+            .invalidUTF8(let offset), .trailingGarbage(let offset), .numberOverflow(let offset),
+            .unknownKey(let offset), .invalidValue(let offset):
             offset
         }
     }
@@ -125,9 +109,8 @@ public enum DirectJSONError: Error, Sendable, Equatable, CustomStringConvertible
     }
 
     public func diagnostic(in string: String) -> DirectJSONDiagnostic {
-        var copy = string
-        return copy.withUTF8 { utf8 in
-            DirectJSONDiagnostic(error: self, in: utf8)
+        string.utf8Span.span.withUnsafeBytes { raw in
+            DirectJSONDiagnostic(error: self, in: raw.bindMemory(to: UInt8.self))
         }
     }
 
@@ -148,20 +131,15 @@ public struct DirectJSONDiagnostic: Error, Sendable, Equatable, CustomStringConv
     public init(error: DirectJSONError, in utf8: UnsafeBufferPointer<UInt8>) {
         self.error = error
 
-        let resolvedOffset: Int?
-        switch error {
-        case .unexpectedEOF:
-            resolvedOffset = utf8.count
-        default:
-            if let off = error.byteOffset {
-                resolvedOffset = min(max(0, off), utf8.count)
-            } else {
-                resolvedOffset = nil
-            }
+        let resolved: Int?
+        if case .unexpectedEOF = error {
+            resolved = utf8.count
+        } else {
+            resolved = error.byteOffset.map { min(max(0, $0), utf8.count) }
         }
-        self.offset = resolvedOffset
+        self.offset = resolved
 
-        guard let targetOffset = resolvedOffset else {
+        guard let target = resolved else {
             self.line = 1
             self.column = 1
             self.snippet = ""
@@ -171,37 +149,35 @@ public struct DirectJSONDiagnostic: Error, Sendable, Equatable, CustomStringConv
         var currentLine = 1
         var lineStart = 0
         var i = 0
-        while i < targetOffset {
-            if utf8[i] == 0x0A { // '\n'
+        while i < target {
+            if utf8[i] == 0x0A {  // '\n'
                 currentLine += 1
                 lineStart = i + 1
             }
             i += 1
         }
 
-        var lineEnd = targetOffset
+        var lineEnd = target
         while lineEnd < utf8.count && utf8[lineEnd] != 0x0A && utf8[lineEnd] != 0x0D {
             lineEnd += 1
         }
-        if lineEnd == targetOffset && lineEnd > lineStart && utf8[lineEnd - 1] == 0x0D {
+        var clamped = target
+        if lineEnd == clamped && lineEnd > lineStart && utf8[lineEnd - 1] == 0x0D {
             lineEnd -= 1
+            clamped = lineEnd
         }
 
-        let prefixBytes = utf8[lineStart..<targetOffset]
-        let prefixChars = String(decoding: prefixBytes, as: UTF8.self).count
+        let prefixText = String(decoding: utf8[lineStart..<clamped], as: UTF8.self)
         self.line = currentLine
-        self.column = prefixChars + 1
+        self.column = prefixText.count + 1
 
-        let lineBytes = utf8[lineStart..<lineEnd]
-        let lineText = String(decoding: lineBytes, as: UTF8.self)
-        let caretPad = String(repeating: " ", count: prefixChars)
+        let lineText = String(decoding: utf8[lineStart..<lineEnd], as: UTF8.self)
+        let caretPad = String(prefixText.map { $0 == "\t" ? "\t" : " " })
         self.snippet = "\(lineText)\n\(caretPad)^"
     }
 
     public var description: String {
-        if snippet.isEmpty {
-            return "\(error) (line \(line), column \(column))"
-        }
+        if snippet.isEmpty { return "\(error) (line \(line), column \(column))" }
         return "\(error) at line \(line), column \(column):\n\(snippet)"
     }
 }

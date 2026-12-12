@@ -26,6 +26,9 @@ let package = Package(
                 .product(name: "DirectJSON", package: rootPackageIdentity),
                 .product(name: "Serialization", package: "swift-serialization"),
                 .product(name: "SerializationJSON", package: "swift-serialization"),
+            ],
+            swiftSettings: [
+                .enableExperimentalFeature("Lifetimes"),
             ]
         ),
     ]

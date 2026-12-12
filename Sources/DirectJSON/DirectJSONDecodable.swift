@@ -3,27 +3,13 @@ import Foundation
 // MARK: - Compile-Time Macro Strategies
 
 public enum DirectJSONKeyStrategy: Sendable {
-    case useDefaultKeys
-    case snakeCase
-    case kebabCase
-    case screamingSnakeCase
-    case pascalCase
+    case useDefaultKeys, snakeCase, kebabCase, screamingSnakeCase, pascalCase
 }
-
-public enum DirectJSONUnknownKeysStrategy: Sendable {
-    case ignore
-    case reject
-}
-
+public enum DirectJSONUnknownKeysStrategy: Sendable { case ignore, reject }
 public enum DirectJSONDateStrategy: Sendable {
-    case iso8601
-    case secondsSince1970
-    case millisecondsSince1970
+    case iso8601, secondsSince1970, millisecondsSince1970
 }
-
-public enum DirectJSONDataStrategy: Sendable {
-    case base64
-}
+public enum DirectJSONDataStrategy: Sendable { case base64 }
 
 // MARK: - Macro Declarations
 
@@ -40,10 +26,15 @@ public macro DirectJSONDecodable(
 ) = #externalMacro(module: "DirectJSONMacros", type: "DirectJSONDecodableMacro")
 
 @attached(extension, conformances: DirectJSONEncodable, names: arbitrary)
-public macro DirectJSONEncodable(
-    keys: DirectJSONKeyStrategy = .useDefaultKeys
-) = #externalMacro(module: "DirectJSONMacros", type: "DirectJSONEncodableMacro")
+public macro DirectJSONEncodable(keys: DirectJSONKeyStrategy = .useDefaultKeys) =
+    #externalMacro(module: "DirectJSONMacros", type: "DirectJSONEncodableMacro")
 
+@attached(
+    member,
+    names: named(init(from:)),
+    named(init(_directJSONResume:_:_:)),
+    named(_DirectJSONPartial)
+)
 @attached(extension, conformances: DirectJSONViewDecodable, names: arbitrary)
 public macro DirectJSONView(
     keys: DirectJSONKeyStrategy = .useDefaultKeys,
@@ -51,50 +42,45 @@ public macro DirectJSONView(
 ) = #externalMacro(module: "DirectJSONMacros", type: "DirectJSONViewMacro")
 
 @attached(peer)
-public macro JSONKey(
-    _ name: String,
-    aliases: [String] = []
-) = #externalMacro(module: "DirectJSONMacros", type: "JSONKeyMacro")
-
+public macro JSONKey(_ name: String, aliases: [String] = []) =
+    #externalMacro(module: "DirectJSONMacros", type: "JSONKeyMacro")
 @attached(peer)
 public macro JSONIgnored() = #externalMacro(module: "DirectJSONMacros", type: "JSONIgnoredMacro")
-
 @attached(peer)
-public macro JSONDate(_ strategy: DirectJSONDateStrategy) = #externalMacro(module: "DirectJSONMacros", type: "JSONDateMacro")
-
+public macro JSONDate(_ strategy: DirectJSONDateStrategy) =
+    #externalMacro(module: "DirectJSONMacros", type: "JSONDateMacro")
 @attached(peer)
-public macro JSONData(_ strategy: DirectJSONDataStrategy) = #externalMacro(module: "DirectJSONMacros", type: "JSONDataMacro")
-
+public macro JSONData(_ strategy: DirectJSONDataStrategy) =
+    #externalMacro(module: "DirectJSONMacros", type: "JSONDataMacro")
 @attached(peer)
-public macro JSONTransform<T>(_ transformer: T.Type) = #externalMacro(module: "DirectJSONMacros", type: "JSONTransformMacro")
+public macro JSONTransform<T>(_ transformer: T.Type) =
+    #externalMacro(module: "DirectJSONMacros", type: "JSONTransformMacro")
 
-// MARK: - Core Protocols
+// MARK: - Core Protocols (Native Swift 6.4 ~Escapable)
 
-public protocol DirectJSONViewDecodable {
+public protocol DirectJSONViewDecodable: ~Escapable {
+    @_lifetime(copy parser)
     init(from parser: inout _DirectJSONParser) throws(DirectJSONError)
 }
 
 public protocol DirectJSONDecodable: DirectJSONViewDecodable {}
 
-public protocol DirectJSONEncodable {
+public protocol DirectJSONEncodable: ~Escapable {
     static var _directJSONStaticSize: Int { get }
     var _directJSONEstimatedSize: Int { get }
     func encode(to writer: inout JSONWriter) throws(DirectJSONError)
 }
 
-extension DirectJSONEncodable {
+extension DirectJSONEncodable where Self: ~Escapable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 32 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int { Self._directJSONStaticSize }
 }
 
 public typealias DirectJSONCodable = DirectJSONDecodable & DirectJSONEncodable
-
-// MARK: - Field Transform Protocols
 
 public protocol JSONDecodingTransform {
     associatedtype Value
@@ -110,17 +96,13 @@ public protocol JSONValueTransform: JSONDecodingTransform, JSONEncodingTransform
 
 // MARK: - Decoder Entry Point
 
-public enum JSONPathSegment: Sendable, Equatable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral {
+public enum JSONPathSegment: Sendable, Equatable, ExpressibleByStringLiteral,
+    ExpressibleByIntegerLiteral
+{
     case key(String)
     case index(Int)
-
-    public init(stringLiteral value: String) {
-        self = .key(value)
-    }
-
-    public init(integerLiteral value: Int) {
-        self = .index(value)
-    }
+    public init(stringLiteral value: String) { self = .key(value) }
+    public init(integerLiteral value: Int) { self = .index(value) }
 }
 
 public enum DirectJSONArrayAllocationStrategy: UInt8, Sendable, Equatable {
@@ -131,8 +113,6 @@ public enum DirectJSONArrayAllocationStrategy: UInt8, Sendable, Equatable {
 public struct DirectJSONDecoder: Sendable {
     public struct Configuration: Sendable {
         public var maxDepth: Int
-        /// Enables 64-byte NEON bitmask fast skipping when skipping unknown fields, `skipValue()`,
-        /// and `advanceToPath()`. Decoded `RawJSON` / `RawJSONSlice` values always remain strictly validated.
         public var fastSkipUnknownValues: Bool
         public var arrayAllocationStrategy: DirectJSONArrayAllocationStrategy
         public var stringInterning: Bool
@@ -152,7 +132,6 @@ public struct DirectJSONDecoder: Sendable {
     }
 
     public var configuration: Configuration
-
     @inlinable
     public var maxDepth: Int {
         get { configuration.maxDepth }
@@ -160,10 +139,7 @@ public struct DirectJSONDecoder: Sendable {
     }
 
     @inlinable
-    public init(configuration: Configuration = .init()) {
-        self.configuration = configuration
-    }
-
+    public init(configuration: Configuration = .init()) { self.configuration = configuration }
     @inlinable
     public init(maxDepth: Int, fastSkipUnknownValues: Bool = false) {
         self.configuration = Configuration(
@@ -172,87 +148,79 @@ public struct DirectJSONDecoder: Sendable {
         )
     }
 
-    // MARK: Escaping Decode (DirectJSONDecodable only)
-
-    @inlinable
-    public func decode<T: DirectJSONDecodable>(
-        _ type: T.Type,
-        from bytes: borrowing RawSpan
-    ) throws(DirectJSONError) -> T {
-        do {
-            return try bytes.withUnsafeBytes { rawBuffer in
-                let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-                return try decode(type, from: utf8)
-            }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
+    @usableFromInline
+    @inline(__always)
+    static func typed<R>(_ body: () throws -> R) throws(DirectJSONError) -> R {
+        do { return try body() } catch let error as DirectJSONError { throw error } catch {
             fatalError("Unexpected error: \(error)")
         }
     }
 
-    @inlinable
-    public func decode<T: DirectJSONDecodable>(
-        _ type: T.Type,
-        from data: Data
-    ) throws(DirectJSONError) -> T {
-        do {
-            return try data.withUnsafeBytes { rawBuffer in
-                let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-                return try decode(type, from: utf8)
+    @usableFromInline
+    static func validateRawJSON(data: Data, maxDepth: Int) throws(DirectJSONError) {
+        try typed {
+            try data.withUnsafeBytes { raw in
+                let utf8 = raw.bindMemory(to: UInt8.self)
+                let span = Span<UInt8>(_unsafeElements: utf8)
+                var parser = _DirectJSONParser(span: span, buffer: utf8, maxDepth: maxDepth)
+                _ = try parser.core.readRawValueRange()
+                try parser.expectEOF()
             }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
         }
     }
 
     @inlinable
-    public func decode<T: DirectJSONDecodable>(
-        _ type: T.Type,
-        from string: String
-    ) throws(DirectJSONError) -> T {
-        var mutable = string
-        do {
-            return try mutable.withUTF8 { utf8 in
-                try decode(type, from: utf8)
-            }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
-        }
-    }
-
-    @inlinable
-    public func decode<T: DirectJSONDecodable>(
-        _ type: T.Type,
-        from bytes: [UInt8]
-    ) throws(DirectJSONError) -> T {
-        do {
-            return try bytes.withUnsafeBufferPointer { utf8 in
-                try decode(type, from: utf8)
-            }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
-        }
-    }
-
-    @inlinable
-    public func decode<T: DirectJSONDecodable>(
-        _ type: T.Type,
-        from utf8: UnsafeBufferPointer<UInt8>
-    ) throws(DirectJSONError) -> T {
-        var parser = _DirectJSONParser(
+    @inline(__always)
+    @_lifetime(copy span)
+    func makeParser(span: Span<UInt8>, utf8: UnsafeBufferPointer<UInt8>) -> _DirectJSONParser {
+        _DirectJSONParser(
+            span: span,
             buffer: utf8,
             maxDepth: configuration.maxDepth,
             fastSkip: configuration.fastSkipUnknownValues,
             arrayAllocationStrategy: configuration.arrayAllocationStrategy,
             stringInterning: configuration.stringInterning
         )
+    }
+
+    // MARK: Escaping Decode
+
+    @inlinable
+    public func decode<T: DirectJSONDecodable>(_ type: T.Type, from bytes: borrowing RawSpan)
+        throws(DirectJSONError) -> T
+    {
+        try Self.typed {
+            try bytes.withUnsafeBytes { try decode(type, from: $0.bindMemory(to: UInt8.self)) }
+        }
+    }
+    @inlinable
+    public func decode<T: DirectJSONDecodable>(_ type: T.Type, from data: Data)
+        throws(DirectJSONError) -> T
+    {
+        try Self.typed {
+            try data.withUnsafeBytes { try decode(type, from: $0.bindMemory(to: UInt8.self)) }
+        }
+    }
+    @inlinable
+    public func decode<T: DirectJSONDecodable>(_ type: T.Type, from string: String)
+        throws(DirectJSONError) -> T
+    {
+        try Self.typed {
+            try string.utf8Span.span.withUnsafeBytes {
+                try decode(type, from: $0.bindMemory(to: UInt8.self))
+            }
+        }
+    }
+    @inlinable
+    public func decode<T: DirectJSONDecodable>(_ type: T.Type, from bytes: [UInt8])
+        throws(DirectJSONError) -> T
+    { try Self.typed { try bytes.withUnsafeBufferPointer { try decode(type, from: $0) } } }
+    @inlinable
+    public func decode<T: DirectJSONDecodable>(
+        _ type: T.Type,
+        from utf8: UnsafeBufferPointer<UInt8>
+    ) throws(DirectJSONError) -> T {
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
         let value = try T(from: &parser)
         try parser.expectEOF()
         return value
@@ -266,261 +234,197 @@ public struct DirectJSONDecoder: Sendable {
         at path: [JSONPathSegment],
         from bytes: borrowing RawSpan
     ) throws(DirectJSONError) -> T? {
-        do {
-            return try bytes.withUnsafeBytes { rawBuffer in
-                try decode(type, at: path, from: rawBuffer.bindMemory(to: UInt8.self))
+        try Self.typed {
+            try bytes.withUnsafeBytes {
+                try decode(type, at: path, from: $0.bindMemory(to: UInt8.self))
             }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
         }
     }
-
     @inlinable
     public func decode<T: DirectJSONDecodable>(
         _ type: T.Type,
         at path: [JSONPathSegment],
         from data: Data
     ) throws(DirectJSONError) -> T? {
-        do {
-            return try data.withUnsafeBytes { rawBuffer in
-                try decode(type, at: path, from: rawBuffer.bindMemory(to: UInt8.self))
+        try Self.typed {
+            try data.withUnsafeBytes {
+                try decode(type, at: path, from: $0.bindMemory(to: UInt8.self))
             }
-        } catch let error as DirectJSONError {
-            throw error
-        } catch {
-            fatalError("Unexpected error: \(error)")
         }
     }
-
     @inlinable
     public func decode<T: DirectJSONDecodable>(
         _ type: T.Type,
         at path: [JSONPathSegment],
         from utf8: UnsafeBufferPointer<UInt8>
     ) throws(DirectJSONError) -> T? {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
-        guard try parser.advanceToPath(path) else {
-            return nil
-        }
-        return try T(from: &parser)
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
+        guard try parser.advanceToPath(path) else { return nil }
+        let value = try T(from: &parser)
+        if path.isEmpty { try parser.expectEOF() } else { try parser.expectValueDelimiterOrEOF() }
+        return value
     }
 
-    /// Extracts a zero-copy raw JSON slice at `path` for the duration of `body`.
-    ///
-    /// - Warning: The `RawJSONSlice` passed to `body` borrows the input buffer only for the
-    ///   duration of `body` and must not escape the closure.
     @inlinable
     public func withValue<R>(
         at path: [JSONPathSegment],
         from bytes: borrowing RawSpan,
-        _ body: (RawJSONSlice) throws -> R
+        _ body: (borrowing RawJSONSlice) throws -> R
     ) throws -> R? {
-        try bytes.withUnsafeBytes { rawBuffer in
-            try withValue(at: path, from: rawBuffer.bindMemory(to: UInt8.self), body)
+        try bytes.withUnsafeBytes {
+            try withValue(at: path, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
     public func withValue<R>(
         at path: [JSONPathSegment],
         from data: Data,
-        _ body: (RawJSONSlice) throws -> R
+        _ body: (borrowing RawJSONSlice) throws -> R
     ) throws -> R? {
-        try data.withUnsafeBytes { rawBuffer in
-            try withValue(at: path, from: rawBuffer.bindMemory(to: UInt8.self), body)
+        try data.withUnsafeBytes {
+            try withValue(at: path, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
     public func withValue<R>(
         at path: [JSONPathSegment],
         from utf8: UnsafeBufferPointer<UInt8>,
-        _ body: (RawJSONSlice) throws -> R
+        _ body: (borrowing RawJSONSlice) throws -> R
     ) throws -> R? {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
-        guard try parser.advanceToPath(path) else {
-            return nil
-        }
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
+        guard try parser.advanceToPath(path) else { return nil }
         let slice = try RawJSONSlice(from: &parser)
+        if path.isEmpty { try parser.expectEOF() } else { try parser.expectValueDelimiterOrEOF() }
         return try body(slice)
     }
 
-    // MARK: Scoped Zero-Copy View Decode (DirectJSONViewDecodable)
+    // MARK: Scoped Zero-Copy View Decode (~Escapable)
 
-    /// Decodes a zero-copy view `T` for the duration of `body`.
-    ///
-    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `T` borrow the input buffer
-    ///   only for the duration of `body` and must not escape the closure.
     @inlinable
-    public func withDecoded<T: DirectJSONViewDecodable, R>(
+    public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from bytes: borrowing RawSpan,
         _ body: (borrowing T) throws -> R
     ) throws -> R {
-        try bytes.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            return try withDecoded(type, from: utf8, body)
+        try bytes.withUnsafeBytes {
+            try withDecoded(type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func withDecoded<T: DirectJSONViewDecodable, R>(
+    public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from data: Data,
         _ body: (borrowing T) throws -> R
     ) throws -> R {
-        try data.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            return try withDecoded(type, from: utf8, body)
+        try data.withUnsafeBytes {
+            try withDecoded(type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func withDecoded<T: DirectJSONViewDecodable, R>(
+    public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from string: String,
         _ body: (borrowing T) throws -> R
     ) throws -> R {
-        var mutable = string
-        return try mutable.withUTF8 { utf8 in
-            try withDecoded(type, from: utf8, body)
+        try string.utf8Span.span.withUnsafeBytes {
+            try withDecoded(type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func withDecoded<T: DirectJSONViewDecodable, R>(
+    public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from utf8: UnsafeBufferPointer<UInt8>,
         _ body: (borrowing T) throws -> R
     ) throws -> R {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
         let value = try T(from: &parser)
         try parser.expectEOF()
         return try body(value)
     }
 
-    // MARK: Streaming Array Decode
+    // MARK: Streaming Array, Nested Array & NDJSON Decode
 
-    /// Streams elements of a top-level JSON array, yielding each zero-copy view to `body`.
-    ///
-    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `Element` borrow the input
-    ///   buffer only for the duration of `body` and must not escape the closure.
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from bytes: borrowing RawSpan,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try bytes.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachElement(of: type, from: utf8, body)
+        try bytes.withUnsafeBytes {
+            try forEachElement(of: type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from data: Data,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try data.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachElement(of: type, from: utf8, body)
+        try data.withUnsafeBytes {
+            try forEachElement(of: type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from utf8: UnsafeBufferPointer<UInt8>,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
         try parser.expectArrayStart()
         if !parser.consumeArrayEndIfPresent() {
             while true {
-                let element = try Element(from: &parser)
-                try body(element)
-                if parser.consumeArrayEndIfPresent() {
-                    break
-                }
+                try body(try Element(from: &parser))
+                if parser.core.cold != nil { parser.resetArena() }
+                if parser.consumeArrayEndIfPresent() { break }
                 try parser.expectComma()
             }
         }
         try parser.expectEOF()
     }
 
-    // MARK: Streaming Nested Array Field Decode
-
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         atKey targetKey: String,
         from bytes: borrowing RawSpan,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try bytes.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachElement(of: type, atKey: targetKey, from: utf8, body)
+        try bytes.withUnsafeBytes {
+            try forEachElement(
+                of: type,
+                atKey: targetKey,
+                from: $0.bindMemory(to: UInt8.self),
+                body
+            )
         }
     }
-
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         atKey targetKey: String,
         from data: Data,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try data.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachElement(of: type, atKey: targetKey, from: utf8, body)
+        try data.withUnsafeBytes {
+            try forEachElement(
+                of: type,
+                atKey: targetKey,
+                from: $0.bindMemory(to: UInt8.self),
+                body
+            )
         }
     }
-
     @inlinable
-    public func forEachElement<Element: DirectJSONViewDecodable>(
+    public func forEachElement<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         atKey targetKey: String,
         from utf8: UnsafeBufferPointer<UInt8>,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
         try parser.expectObjectStart()
         var found = false
-        var keyCopy = targetKey
         if !parser.consumeObjectEndIfPresent() {
             while true {
                 var keySlice = try parser.readRawKeySlice()
@@ -529,19 +433,16 @@ public struct DirectJSONDecoder: Sendable {
                     if keySlice.hasEscape {
                         keySlice = try parser.materializeUnescapedKey(keySlice)
                     }
-                    let matched = keyCopy.withUTF8 { targetUTF8 in
-                        keySlice.equals(targetUTF8)
-                    }
-                    if matched {
+                    if targetKey.utf8Span.span.withUnsafeBytes({
+                        keySlice.equals($0.bindMemory(to: UInt8.self))
+                    }) {
                         found = true
                         try parser.expectArrayStart()
                         if !parser.consumeArrayEndIfPresent() {
                             while true {
-                                let element = try Element(from: &parser)
-                                try body(element)
-                                if parser.consumeArrayEndIfPresent() {
-                                    break
-                                }
+                                try body(try Element(from: &parser))
+                                if parser.core.cold != nil { parser.resetArena() }
+                                if parser.consumeArrayEndIfPresent() { break }
                                 try parser.expectComma()
                             }
                         }
@@ -551,64 +452,44 @@ public struct DirectJSONDecoder: Sendable {
                 } else {
                     try parser.skipValue()
                 }
-                if parser.consumeObjectEndIfPresent() {
-                    break
-                }
+                if parser.consumeObjectEndIfPresent() { break }
                 try parser.expectComma()
             }
         }
-        guard found else {
-            try _DirectJSONRuntime.failInvalidValue(offset: parser.currentOffset)
-        }
+        guard found else { try _DirectJSONRuntime.failInvalidValue(offset: parser.currentOffset) }
         try parser.expectEOF()
     }
 
-    // MARK: Streaming NDJSON (Newline-Delimited JSON)
-
-    /// Streams lines of an NDJSON payload, yielding each decoded element or view to `body`.
-    ///
-    /// - Warning: Any `JSONStringSlice` or `RawJSONSlice` fields inside `Element` borrow the input
-    ///   buffer only for the duration of `body` and must not escape the closure.
     @inlinable
-    public func forEachLine<Element: DirectJSONViewDecodable>(
+    public func forEachLine<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from bytes: borrowing RawSpan,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try bytes.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachLine(of: type, from: utf8, body)
+        try bytes.withUnsafeBytes {
+            try forEachLine(of: type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func forEachLine<Element: DirectJSONViewDecodable>(
+    public func forEachLine<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from data: Data,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        try data.withUnsafeBytes { rawBuffer in
-            let utf8 = rawBuffer.bindMemory(to: UInt8.self)
-            try forEachLine(of: type, from: utf8, body)
+        try data.withUnsafeBytes {
+            try forEachLine(of: type, from: $0.bindMemory(to: UInt8.self), body)
         }
     }
-
     @inlinable
-    public func forEachLine<Element: DirectJSONViewDecodable>(
+    public func forEachLine<Element: DirectJSONViewDecodable & ~Escapable>(
         of type: Element.Type,
         from utf8: UnsafeBufferPointer<UInt8>,
         _ body: (borrowing Element) throws -> Void
     ) throws {
-        var parser = _DirectJSONParser(
-            buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
-        )
+        var parser = makeParser(span: Span<UInt8>(_unsafeElements: utf8), utf8: utf8)
         while !parser.skipWhitespaceAndCheckEOF() {
-            let element = try Element(from: &parser)
-            try body(element)
+            try body(try Element(from: &parser))
+            if parser.core.cold != nil { parser.resetArena() }
             try parser.expectNewlineOrEOF()
         }
     }

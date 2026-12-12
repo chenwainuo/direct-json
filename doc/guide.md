@@ -59,7 +59,7 @@ Supported `DirectJSONKeyStrategy` values: `.useDefaultKeys`, `.snakeCase`, `.keb
 
 ```swift
 @DirectJSONView
-struct ZeroCopyItem {
+struct ZeroCopyItem: ~Escapable, BitwiseCopyable {
     let sku: JSONStringSlice
     let name: JSONStringSlice
     let quantity: Int
@@ -68,12 +68,12 @@ struct ZeroCopyItem {
 
 let decoder = DirectJSONDecoder()
 
-// 1. Scoped zero-copy array view (avoids String heap allocations)
-let totalQty = try decoder.withDecoded([ZeroCopyItem].self, from: utf8Span) { items in
+// 1. Scoped zero-copy array view (compile-time ~Escapable, arena-backed, zero String heap allocations)
+let totalQty = try decoder.withDecoded(JSONViewArray<ZeroCopyItem>.self, from: utf8Span) { items in
     items.reduce(0) { $0 + $1.quantity }
 }
 
-// 2. Streaming iteration (no outer Array allocation; saturates memory bandwidth)
+// 2. Streaming iteration (no outer array allocation; saturates memory bandwidth)
 try decoder.forEachElement(of: ZeroCopyItem.self, from: utf8Span) { item in
     // consume item
 }

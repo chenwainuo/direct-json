@@ -102,7 +102,7 @@ struct FloatsModel: Equatable {
 }
 
 @DirectJSONView
-struct SliceItem: Equatable {
+struct SliceItem: ~Escapable, BitwiseCopyable {
     let id: Int
     let name: JSONStringSlice
     let note: JSONStringSlice?
@@ -419,21 +419,28 @@ struct DirectJSONTests {
         """
         let bytes = Array(json.utf8)
         let summary: (Int, String, String, Bool, Bool, String?) = try decoder.withDecoded(
-            [SliceItem].self,
+            JSONViewArray<SliceItem>.self,
             from: bytes.span.bytes
         ) { items in
-            #expect(items.count == 2)
-            #expect(!items[0].name.hasEscape)
-            #expect(items[0].name.equals("alpha_0123456789_omega"))
-            #expect(items[1].name.hasEscape)
-            #expect(items[1].note?.equals("fast") == true)
+            let itemCount = items.count
+            let item0 = items[0]
+            let item1 = items[1]
+            let n0Esc = item0.name.hasEscape
+            let n0Eq = item0.name.equals("alpha_0123456789_omega")
+            let n1Esc = item1.name.hasEscape
+            let note1Eq = item1.note?.equals("fast") == true
+            #expect(itemCount == 2)
+            #expect(!n0Esc)
+            #expect(n0Eq)
+            #expect(n1Esc)
+            #expect(note1Eq)
             return try (
-                items[0].id + items[1].id,
-                items[0].name.toString(),
-                items[1].name.toString(),
-                items[0].name.hasEscape,
-                items[1].name.hasEscape,
-                items[1].note?.toString()
+                item0.id + item1.id,
+                item0.name.toString(),
+                item1.name.toString(),
+                n0Esc,
+                n1Esc,
+                item1.note?.toString()
             )
         }
         #expect(summary.0 == 3)

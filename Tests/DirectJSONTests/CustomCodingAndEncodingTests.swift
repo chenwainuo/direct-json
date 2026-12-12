@@ -310,7 +310,7 @@ struct CustomCodingAndEncodingTests {
             rawEnum: .fortyTwo,
             action: .moveCursor(targetX: 11, targetY: 22),
             nestedPoint: PointArray(x: 3, y: 4),
-            rawJson: RawJSON(data: Data(#"{"a":1}"#.utf8)),
+            rawJson: try RawJSON(data: Data(#"{"a":1}"#.utf8)),
             bridged: JSONCodable(wrappedValue: LegacyCodableSubmodel(kind: "v1", priority: 5)),
             localCache: "should_not_appear"
         )

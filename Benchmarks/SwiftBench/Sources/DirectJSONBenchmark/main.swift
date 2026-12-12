@@ -102,7 +102,7 @@ struct SparseItem: Codable, Equatable {
 // MARK: - Zero-Copy Slice Models
 
 @DirectJSONView
-struct ZeroCopyOrderItem: Equatable {
+struct ZeroCopyOrderItem: ~Escapable, BitwiseCopyable {
     let sku: JSONStringSlice
     let name: JSONStringSlice
     let quantity: Int
@@ -111,28 +111,28 @@ struct ZeroCopyOrderItem: Equatable {
 }
 
 @DirectJSONView
-struct ZeroCopyOrderRecord: Equatable {
+struct ZeroCopyOrderRecord: ~Escapable, BitwiseCopyable {
     @JSONKey("order_id")
     let orderId: Int64
     let status: JSONStringSlice
     let totalAmount: Double
     let currency: JSONStringSlice
     let express: Bool
-    let items: [ZeroCopyOrderItem]
+    let items: JSONViewArray<ZeroCopyOrderItem>
     let note: JSONStringSlice?
 }
 
 @DirectJSONView
-struct ZeroCopyFeedResponse: Equatable {
+struct ZeroCopyFeedResponse: ~Escapable, BitwiseCopyable {
     let requestId: JSONStringSlice
     let timestamp: Int64
     let totalCount: Int
     let hasMore: Bool
-    let orders: [ZeroCopyOrderRecord]
+    let orders: JSONViewArray<ZeroCopyOrderRecord>
 }
 
 @DirectJSONView
-struct ZeroCopySparseItem: Equatable {
+struct ZeroCopySparseItem: ~Escapable, BitwiseCopyable {
     let id: Int64
     let name: JSONStringSlice
     let price: Double
@@ -161,16 +161,19 @@ func checksum(_ items: [SparseItem]) -> Int {
     items.count &+ Int(truncatingIfNeeded: items.first?.id ?? 0)
 }
 
-func checksum(_ f: ZeroCopyFeedResponse) -> Int {
+func checksum(_ f: borrowing ZeroCopyFeedResponse) -> Int {
     f.orders.count &+ f.totalCount &+ f.requestId.count
 }
 
-func checksum(_ items: [ZeroCopyOrderItem]) -> Int {
-    items.count &+ (items.first?.quantity ?? 0) &+ (items.last?.sku.count ?? 0)
+func checksum(_ items: borrowing JSONViewArray<ZeroCopyOrderItem>) -> Int {
+    let firstQty = items.count > 0 ? items[0].quantity : 0
+    let lastSku = items.count > 0 ? items[items.count - 1].sku.count : 0
+    return items.count &+ firstQty &+ lastSku
 }
 
-func checksum(_ items: [ZeroCopySparseItem]) -> Int {
-    items.count &+ Int(truncatingIfNeeded: items.first?.id ?? 0)
+func checksum(_ items: borrowing JSONViewArray<ZeroCopySparseItem>) -> Int {
+    let firstId = items.count > 0 ? Int(truncatingIfNeeded: items[0].id) : 0
+    return items.count &+ firstId
 }
 
 func formatDouble(_ value: Double, decimals: Int = 2) -> String {
@@ -277,7 +280,7 @@ func runBenchmark<T: Decodable & CommonDeserializable & DirectJSONDecodable & Eq
     print(row)
 }
 
-func runZeroCopyBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDecodable, ZC: DirectJSONViewDecodable>(
+func runZeroCopyBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDecodable, ZC: DirectJSONViewDecodable & ~Escapable>(
     name: String,
     data: Data,
     iterations: Int,
@@ -357,24 +360,24 @@ func runZeroCopyBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDeco
     print(row)
 }
 
-func runStreamingBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDecodable, ZC: DirectJSONViewDecodable>(
+func runStreamingBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDecodable, ZC: DirectJSONViewDecodable & ~Escapable & BitwiseCopyable>(
     name: String,
     data: Data,
     iterations: Int,
     stdType: [Std].Type,
     elemType: ZC.Type,
     stdSum: ([Std]) -> Int,
-    zcArraySum: (borrowing [ZC]) -> Int,
+    zcArraySum: (borrowing JSONViewArray<ZC>) -> Int,
     firstVal: (borrowing ZC) -> Int,
     lastVal: (borrowing ZC) -> Int,
-    verifyParity: ([Std], borrowing [ZC]) throws -> Bool
+    verifyParity: ([Std], borrowing JSONViewArray<ZC>) throws -> Bool
 ) throws {
     let bytes = Array(data)
     let swiftSerDecoder = JSONDeserializer()
     let fastDecoder = DirectJSONDecoder()
 
     let expectedStd = try fastDecoder.decode([Std].self, from: bytes.span.bytes)
-    let parityOK = try fastDecoder.withDecoded([ZC].self, from: bytes.span.bytes) { zcArr in
+    let parityOK = try fastDecoder.withDecoded(JSONViewArray<ZC>.self, from: bytes.span.bytes) { zcArr in
         try verifyParity(expectedStd, zcArr)
     }
     guard parityOK else {
@@ -384,7 +387,7 @@ func runStreamingBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDec
     let warmupCount = max(3, min(50, iterations / 20))
     for _ in 0..<warmupCount {
         _ = try swiftSerDecoder.deserialize([Std].self, from: bytes.span.bytes)
-        _ = try fastDecoder.withDecoded([ZC].self, from: bytes.span.bytes) { zcArraySum($0) }
+        _ = try fastDecoder.withDecoded(JSONViewArray<ZC>.self, from: bytes.span.bytes) { zcArraySum($0) }
         try fastDecoder.forEachElement(of: elemType, from: bytes.span.bytes) { _ in }
     }
 
@@ -401,7 +404,7 @@ func runStreamingBenchmark<Std: Decodable & CommonDeserializable & DirectJSONDec
     var zcArrSink = 0
     let zcArrDuration = try clock.measure {
         for _ in 0..<iterations {
-            let s = try fastDecoder.withDecoded([ZC].self, from: bytes.span.bytes) { zcArraySum($0) }
+            let s = try fastDecoder.withDecoded(JSONViewArray<ZC>.self, from: bytes.span.bytes) { zcArraySum($0) }
             zcArrSink &+= s
         }
     }
@@ -610,10 +613,10 @@ func runMemoryProbe(workload: String, engine: String, fixturePath: String) throw
     case ("decode-large", "directjson-zc"):
         let dec = DirectJSONDecoder()
         let warm = Array(#"[{"sku":"W","name":"W","quantity":1,"unitPrice":1.0,"discount":null}]"#.utf8)
-        _ = try dec.withDecoded([ZeroCopyOrderItem].self, from: warm.span.bytes) { $0.count }
+        _ = try dec.withDecoded(JSONViewArray<ZeroCopyOrderItem>.self, from: warm.span.bytes) { $0.count }
         beforeVM = currentVMStats()
         beforeMalloc = currentMallocStats()
-        try dec.withDecoded([ZeroCopyOrderItem].self, from: bytes.span.bytes) { items in
+        try dec.withDecoded(JSONViewArray<ZeroCopyOrderItem>.self, from: bytes.span.bytes) { items in
             afterVM = currentVMStats()
             afterMalloc = currentMallocStats()
             sink = checksum(items)
@@ -686,10 +689,10 @@ func runMemoryProbe(workload: String, engine: String, fixturePath: String) throw
     case ("decode-sparse", "directjson-zc"):
         let dec = DirectJSONDecoder()
         let warm = Array(#"[{"id":1,"name":"W","price":1.0,"inStock":true}]"#.utf8)
-        _ = try dec.withDecoded([ZeroCopySparseItem].self, from: warm.span.bytes) { $0.count }
+        _ = try dec.withDecoded(JSONViewArray<ZeroCopySparseItem>.self, from: warm.span.bytes) { $0.count }
         beforeVM = currentVMStats()
         beforeMalloc = currentMallocStats()
-        try dec.withDecoded([ZeroCopySparseItem].self, from: bytes.span.bytes) { items in
+        try dec.withDecoded(JSONViewArray<ZeroCopySparseItem>.self, from: bytes.span.bytes) { items in
             afterVM = currentVMStats()
             afterMalloc = currentMallocStats()
             sink = checksum(items)
@@ -958,9 +961,10 @@ try runZeroCopyBenchmark(
     stdSum: checksum,
     zcSum: checksum
 ) { std, zc in
-    try std.requestId == zc.requestId.toString()
+    let zcFirstName = zc.orders.count > 0 && zc.orders[0].items.count > 0 ? try zc.orders[0].items[0].name.toString() : nil
+    return try std.requestId == zc.requestId.toString()
         && std.orders.count == zc.orders.count
-        && std.orders.first?.items.first?.name == zc.orders.first?.items.first?.name.toString()
+        && std.orders.first?.items.first?.name == zcFirstName
 }
 
 try runZeroCopyBenchmark(
@@ -968,13 +972,13 @@ try runZeroCopyBenchmark(
     data: largeArrayPayload,
     iterations: 150,
     stdType: [OrderItem].self,
-    zcType: [ZeroCopyOrderItem].self,
+    zcType: JSONViewArray<ZeroCopyOrderItem>.self,
     stdSum: checksum,
     zcSum: checksum
 ) { std, zc in
     try std.count == zc.count
-        && std.first?.name == zc.first?.name.toString()
-        && std.last?.sku == zc.last?.sku.toString()
+        && (zc.count == 0 || std.first?.name == (try zc[0].name.toString()))
+        && (zc.count == 0 || std.last?.sku == (try zc[zc.count - 1].sku.toString()))
 }
 
 try runZeroCopyBenchmark(
@@ -982,13 +986,13 @@ try runZeroCopyBenchmark(
     data: sparsePayload,
     iterations: 150,
     stdType: [SparseItem].self,
-    zcType: [ZeroCopySparseItem].self,
+    zcType: JSONViewArray<ZeroCopySparseItem>.self,
     stdSum: checksum,
     zcSum: checksum
 ) { std, zc in
     try std.count == zc.count
-        && std.first?.name == zc.first?.name.toString()
-        && std.last?.id == zc.last?.id
+        && (zc.count == 0 || std.first?.name == (try zc[0].name.toString()))
+        && (zc.count == 0 || std.last?.id == zc[zc.count - 1].id)
 }
 print(String(repeating: "-", count: 136))
 
@@ -1020,8 +1024,8 @@ try runStreamingBenchmark(
     lastVal: { $0.sku.count }
 ) { std, zc in
     try std.count == zc.count
-        && std.first?.name == zc.first?.name.toString()
-        && std.last?.sku == zc.last?.sku.toString()
+        && (zc.count == 0 || std.first?.name == (try zc[0].name.toString()))
+        && (zc.count == 0 || std.last?.sku == (try zc[zc.count - 1].sku.toString()))
 }
 
 try runStreamingBenchmark(
@@ -1036,8 +1040,8 @@ try runStreamingBenchmark(
     lastVal: { _ in 0 }
 ) { std, zc in
     try std.count == zc.count
-        && std.first?.name == zc.first?.name.toString()
-        && std.last?.id == zc.last?.id
+        && (zc.count == 0 || std.first?.name == (try zc[0].name.toString()))
+        && (zc.count == 0 || std.last?.id == zc[zc.count - 1].id)
 }
 print(String(repeating: "-", count: 136))
 
@@ -1328,11 +1332,11 @@ func runArrayStrategyCompare<T: DirectJSONDecodable>(
     print(row)
 }
 
-func runArrayStrategyZCCompare<T: DirectJSONViewDecodable>(
+func runArrayStrategyZCCompare<T: DirectJSONViewDecodable & ~Escapable & BitwiseCopyable>(
     name: String,
     data: Data,
     iterations: Int,
-    type: [T].Type,
+    type: JSONViewArray<T>.Type,
     sumElem: (borrowing T) -> Int
 ) throws {
     let bytes = Array(data)
@@ -1354,7 +1358,7 @@ func runArrayStrategyZCCompare<T: DirectJSONViewDecodable>(
         let d = try ContinuousClock().measure {
             for _ in 0..<iterations {
                 try dec.withDecoded(type, from: bytes.span.bytes) { arr in
-                    sink &+= arr.count &+ (arr.first.map(sumElem) ?? 0)
+                    sink &+= arr.count &+ (arr.count > 0 ? sumElem(arr[0]) : 0)
                 }
             }
         }
@@ -1411,13 +1415,13 @@ print(String(repeating: "-", count: 125))
 try runArrayStrategyCompare(name: "Large Array 5k (Owned)", data: largeArrayPayload, iterations: 150, elementStride: MemoryLayout<OrderItem>.stride, type: [OrderItem].self) {
     ($0.count &+ $0[0].quantity, $0.capacity, $0.count)
 }
-try runArrayStrategyZCCompare(name: "Large Array 5k (ZC)", data: largeArrayPayload, iterations: 150, type: [ZeroCopyOrderItem].self) {
+try runArrayStrategyZCCompare(name: "Large Array 5k (ZC)", data: largeArrayPayload, iterations: 150, type: JSONViewArray<ZeroCopyOrderItem>.self) {
     $0.quantity
 }
 try runArrayStrategyCompare(name: "Sparse Proj 1.5k (Owned)", data: sparsePayload, iterations: 150, elementStride: MemoryLayout<SparseItem>.stride, type: [SparseItem].self) {
     ($0.count &+ Int(truncatingIfNeeded: $0[0].id), $0.capacity, $0.count)
 }
-try runArrayStrategyZCCompare(name: "Sparse Proj 1.5k (ZC)", data: sparsePayload, iterations: 150, type: [ZeroCopySparseItem].self) {
+try runArrayStrategyZCCompare(name: "Sparse Proj 1.5k (ZC)", data: sparsePayload, iterations: 150, type: JSONViewArray<ZeroCopySparseItem>.self) {
     Int(truncatingIfNeeded: $0.id)
 }
 try runArrayStrategyCompare(name: "Medium Feed (Nested)", data: mediumFeedPayload, iterations: 3_000, elementStride: MemoryLayout<OrderRecord>.stride, type: FeedResponse.self) {

@@ -60,86 +60,82 @@ struct MacroExpansionTests {
 
                 extension Event {
                     @inline(__always)
-                    init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                    nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
                         try parser.expectObjectStart()
                         guard parser.prepareSpeculativeKey(minLength: 18) && parser.curMatches8(0, 0x22, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72) && parser.curMatches8(8, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) && parser.curMatches2(16, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 0)
+                            self = try Self(_directJSONResume: &parser, 0, nil, nil, nil)
                             return
                         }
                         parser.advanceCur(by: 18)
-                        let _user_created_at = try (Int).init(from: &parser)
+                        let __dj_t0 = try parser.parseInt()
                         guard parser.consumeCommaIfPresent() else {
-                            self = try Self(_directJSONResume: &parser, _state: 1, _user_created_at: _user_created_at)
+                            self = try Self(_directJSONResume: &parser, 1, __dj_t0, nil, nil)
                             return
                         }
                         guard parser.prepareSpeculativeKey(minLength: 18) && parser.curMatches8(0, 0x22, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70) && parser.curMatches8(8, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) && parser.curMatches2(16, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _user_created_at: _user_created_at)
+                            self = try Self(_directJSONResume: &parser, 2, __dj_t0, nil, nil)
                             return
                         }
                         parser.advanceCur(by: 18)
-                        let _user_updated_at = try (Int).init(from: &parser)
+                        let __dj_t1 = try parser.parseInt()
                         guard parser.consumeCommaIfPresent() else {
-                            self = try Self(_directJSONResume: &parser, _state: 1, _user_created_at: _user_created_at, _user_updated_at: _user_updated_at)
+                            self = try Self(_directJSONResume: &parser, 1, __dj_t0, __dj_t1, nil)
                             return
                         }
                         guard parser.prepareSpeculativeKey(minLength: 18) && parser.curMatches8(0, 0x22, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65) && parser.curMatches8(8, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) && parser.curMatches2(16, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _user_created_at: _user_created_at, _user_updated_at: _user_updated_at)
+                            self = try Self(_directJSONResume: &parser, 2, __dj_t0, __dj_t1, nil)
                             return
                         }
                         parser.advanceCur(by: 18)
-                        let _user_deleted_at = try (Int).init(from: &parser)
+                        let __dj_t2 = try parser.parseInt()
                         if parser.consumeObjectEndIfPresent() {
-                            self.user_created_at = _user_created_at
-                            self.user_updated_at = _user_updated_at
-                            self.user_deleted_at = _user_deleted_at
+                            self.user_created_at = __dj_t0
+                            self.user_updated_at = __dj_t1
+                            self.user_deleted_at = __dj_t2
                             return
                         }
-                        if parser.consumeCommaIfPresent() {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _user_created_at: _user_created_at, _user_updated_at: _user_updated_at, _user_deleted_at: _user_deleted_at)
-                            return
-                        }
-                        self = try Self(_directJSONResume: &parser, _state: 1, _user_created_at: _user_created_at, _user_updated_at: _user_updated_at, _user_deleted_at: _user_deleted_at)
+                        self = try Self(_directJSONResume: &parser, parser.consumeCommaIfPresent() ? 2 : 1, __dj_t0, __dj_t1, __dj_t2)
                     }
 
                     @inline(never)
-                    private init(_directJSONResume parser: inout _DirectJSONParser, _state: UInt8, _user_created_at: (Int)? = nil, _user_updated_at: (Int)? = nil, _user_deleted_at: (Int)? = nil) throws(DirectJSONError) {
-                        var _user_created_at = _user_created_at
-                        var _user_updated_at = _user_updated_at
-                        var _user_deleted_at = _user_deleted_at
-                        var _enterLoop = true
-                        if _state == 0 {
-                            _enterLoop = !parser.consumeObjectEndIfPresent()
-                        } else if _state == 1 {
-                            _enterLoop = try parser.expectCommaOrObjectEnd()
+                    private nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_p0: (Int)?, _ __dj_p1: (Int)?, _ __dj_p2: (Int)?) throws(DirectJSONError) {
+                        var __dj_v0 = __dj_p0
+                        var __dj_v1 = __dj_p1
+                        var __dj_v2 = __dj_p2
+                        var __dj_enterLoop = true
+                        if __dj_state == 0 {
+                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
+                        } else if __dj_state == 1 {
+                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
                         }
-                        if _enterLoop {
+                        if __dj_enterLoop {
                             while true {
-                                let _key = try parser.readKeySliceAndColon()
-                                switch _key.count {
-                                case 15:
-                                    switch _key.byte(at: 5) {
-                                    case 0x63: // 'c'
-                                        if _key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && _key.matches8(7, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                            _user_created_at = try (Int).init(from: &parser)
-                                        } else {
-                                            try parser.skipValue()
-                                        }
-                                    case 0x64: // 'd'
-                                        if _key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && _key.matches8(7, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                            _user_deleted_at = try (Int).init(from: &parser)
-                                        } else {
-                                            try parser.skipValue()
-                                        }
-                                    case 0x75: // 'u'
-                                        if _key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && _key.matches8(7, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                            _user_updated_at = try (Int).init(from: &parser)
-                                        } else {
-                                            try parser.skipValue()
+                                let __dj_key = try parser.readKeySliceAndColon()
+                                __dj_match: do {
+                                    switch __dj_key.count {
+                                    case 15:
+                                        switch __dj_key.byte(at: 5) {
+                                        case 0x63: // 'c'
+                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && __dj_key.matches8(7, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                __dj_v0 = try parser.parseInt()
+                                                break __dj_match
+                                            }
+                                        case 0x64: // 'd'
+                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && __dj_key.matches8(7, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                __dj_v2 = try parser.parseInt()
+                                                break __dj_match
+                                            }
+                                        case 0x75: // 'u'
+                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && __dj_key.matches8(7, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                __dj_v1 = try parser.parseInt()
+                                                break __dj_match
+                                            }
+                                        default:
+                                            break
                                         }
                                     default:
-                                        try parser.skipValue()
+                                        break
                                     }
-                                default:
                                     try parser.skipValue()
                                 }
                                 if parser.consumeObjectEndIfPresent() {
@@ -148,55 +144,48 @@ struct MacroExpansionTests {
                                 try parser.expectComma()
                             }
                         }
-                        guard let _user_created_at else {
+                        guard let __dj_val0 = __dj_v0 else {
                             try _DirectJSONRuntime.failMissingField("user_created_at")
                         }
-                        self.user_created_at = _user_created_at
-                        guard let _user_updated_at else {
+                        self.user_created_at = __dj_val0
+                        guard let __dj_val1 = __dj_v1 else {
                             try _DirectJSONRuntime.failMissingField("user_updated_at")
                         }
-                        self.user_updated_at = _user_updated_at
-                        guard let _user_deleted_at else {
+                        self.user_updated_at = __dj_val1
+                        guard let __dj_val2 = __dj_v2 else {
                             try _DirectJSONRuntime.failMissingField("user_deleted_at")
                         }
-                        self.user_deleted_at = _user_deleted_at
+                        self.user_deleted_at = __dj_val2
                     }
 
                     @inline(__always)
-                    static var _directJSONStaticSize: Int {
-                        var _size = 58
-                        _size &+= (Int)._directJSONStaticSize
-                        _size &+= (Int)._directJSONStaticSize
-                        _size &+= (Int)._directJSONStaticSize
-                        return _size
+                    nonisolated static var _directJSONStaticSize: Int {
+                        var __dj_size = 58
+                        __dj_size &+= (Int)._directJSONStaticSize
+                        __dj_size &+= (Int)._directJSONStaticSize
+                        __dj_size &+= (Int)._directJSONStaticSize
+                        return __dj_size
                     }
 
                     @inline(__always)
-                    var _directJSONEstimatedSize: Int {
-                        var _size = 58
-                        _size &+= self.user_created_at._directJSONEstimatedSize
-                        _size &+= self.user_updated_at._directJSONEstimatedSize
-                        _size &+= self.user_deleted_at._directJSONEstimatedSize
-                        return _size
+                    nonisolated var _directJSONEstimatedSize: Int {
+                        var __dj_size = 58
+                        __dj_size &+= self.user_created_at._directJSONEstimatedSize
+                        __dj_size &+= self.user_updated_at._directJSONEstimatedSize
+                        __dj_size &+= self.user_deleted_at._directJSONEstimatedSize
+                        return __dj_size
                     }
 
                     @inline(__always)
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-                        writer.ensureCapacity(Self._directJSONStaticSize)
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                        writer.ensureCapacity(58)
                         writer.writeStaticBytes("{\\"user_created_at\\":")
-                        try _DirectJSONRuntime.encodeValue(self.user_created_at, to: &writer)
+                        writer.writeInt(self.user_created_at)
                         writer.writeStaticBytes(",\\"user_updated_at\\":")
-                        try _DirectJSONRuntime.encodeValue(self.user_updated_at, to: &writer)
+                        writer.writeInt(self.user_updated_at)
                         writer.writeStaticBytes(",\\"user_deleted_at\\":")
-                        try _DirectJSONRuntime.encodeValue(self.user_deleted_at, to: &writer)
+                        writer.writeInt(self.user_deleted_at)
                         writer.writeByte(0x7D)
-                    }
-
-                    @inline(__always)
-                    private static func _directJSONCheckEscapable() {
-                        _DirectJSONRuntime.assertEscapable((Int).self)
-                        _DirectJSONRuntime.assertEscapable((Int).self)
-                        _DirectJSONRuntime.assertEscapable((Int).self)
                     }
                 }
                 """,
@@ -335,24 +324,24 @@ struct MacroExpansionTests {
 
                 extension BadTransformArg {
                     @inline(__always)
-                    static var _directJSONStaticSize: Int {
-                        var _size = 9
-                        _size &+= (Int)._directJSONStaticSize
-                        return _size
+                    nonisolated static var _directJSONStaticSize: Int {
+                        var __dj_size = 9
+                        __dj_size &+= (Int)._directJSONStaticSize
+                        return __dj_size
                     }
 
                     @inline(__always)
-                    var _directJSONEstimatedSize: Int {
-                        var _size = 9
-                        _size &+= self.code._directJSONEstimatedSize
-                        return _size
+                    nonisolated var _directJSONEstimatedSize: Int {
+                        var __dj_size = 9
+                        __dj_size &+= self.code._directJSONEstimatedSize
+                        return __dj_size
                     }
 
                     @inline(__always)
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-                        writer.ensureCapacity(Self._directJSONStaticSize)
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                        writer.ensureCapacity(9)
                         writer.writeStaticBytes("{\\"code\\":")
-                        try _DirectJSONRuntime.encodeValue(self.code, to: &writer)
+                        writer.writeInt(self.code)
                         writer.writeByte(0x7D)
                     }
                 }
@@ -373,86 +362,107 @@ struct MacroExpansionTests {
         expectMacroExpansion(
             """
             @DirectJSONView(keys: .snakeCase, unknownKeys: .reject)
-            public struct ItemView {
+            public struct ItemView: ~Escapable {
                 let itemId: Int
                 @JSONKey("item_name", aliases: ["name"])
                 let itemName: JSONStringSlice
             }
             """,
             expandedSource: """
-                public struct ItemView {
+                public struct ItemView: ~Escapable {
                     let itemId: Int
                     let itemName: JSONStringSlice
-                }
 
-                extension ItemView {
                     @inline(__always)
-                    public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                    @_lifetime(copy parser)
+                    public nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
                         try parser.expectObjectStart()
-                        guard parser.prepareSpeculativeKey(minLength: 10) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x69, 0x64) && parser.curMatches2(8, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 0)
-                            return
+                        let __dj_p: _DirectJSONPartial
+                        let __dj_st: UInt8
+                        __dj_fast: do {
+                            guard parser.prepareSpeculativeKey(minLength: 10) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x69, 0x64) && parser.curMatches2(8, 0x22, 0x3A) else {
+                                __dj_st = 0
+                                __dj_p = _DirectJSONPartial(__dj_witness: parser._witness)
+                                break __dj_fast
+                            }
+                            parser.advanceCur(by: 10)
+                            let __dj_t0 = try parser.parseInt()
+                            guard parser.consumeCommaIfPresent() else {
+                                __dj_st = 1
+                                var __dj_tmpP = _DirectJSONPartial(__dj_witness: parser._witness)
+                                __dj_tmpP.v0 = __dj_t0
+                                __dj_p = __dj_tmpP
+                                break __dj_fast
+                            }
+                            guard parser.prepareSpeculativeKey(minLength: 12) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61) && parser.curMatches4(8, 0x6D, 0x65, 0x22, 0x3A) else {
+                                __dj_st = 2
+                                var __dj_tmpP = _DirectJSONPartial(__dj_witness: parser._witness)
+                                __dj_tmpP.v0 = __dj_t0
+                                __dj_p = __dj_tmpP
+                                break __dj_fast
+                            }
+                            parser.advanceCur(by: 12)
+                            let __dj_t1 = try parser.parseStringSlice()
+                            if parser.consumeObjectEndIfPresent() {
+                                self.itemId = __dj_t0
+                                self.itemName = __dj_t1
+                                return
+                            }
+                            __dj_st = parser.consumeCommaIfPresent() ? 2 : 1
+                            var __dj_tmpP = _DirectJSONPartial(__dj_witness: parser._witness)
+                            __dj_tmpP.v0 = __dj_t0
+                            __dj_tmpP.v1 = __dj_t1
+                            __dj_p = __dj_tmpP
                         }
-                        parser.advanceCur(by: 10)
-                        let _itemId = try (Int).init(from: &parser)
-                        guard parser.consumeCommaIfPresent() else {
-                            self = try Self(_directJSONResume: &parser, _state: 1, _itemId: _itemId)
-                            return
+                        self = try Self(_directJSONResume: &parser, __dj_st, __dj_p)
+                    }
+
+                    private struct _DirectJSONPartial: ~Escapable {
+                        var v0: (Int)? = nil
+                        var v1: (JSONStringSlice)? = nil
+                        let _witness: _DirectJSONLifetimeWitness
+                        @_lifetime(copy __dj_witness)
+                        init(__dj_witness: _DirectJSONLifetimeWitness) {
+                            self._witness = __dj_witness
                         }
-                        guard parser.prepareSpeculativeKey(minLength: 12) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61) && parser.curMatches4(8, 0x6D, 0x65, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _itemId: _itemId)
-                            return
-                        }
-                        parser.advanceCur(by: 12)
-                        let _itemName = try (JSONStringSlice).init(from: &parser)
-                        if parser.consumeObjectEndIfPresent() {
-                            self.itemId = _itemId
-                            self.itemName = _itemName
-                            return
-                        }
-                        if parser.consumeCommaIfPresent() {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _itemId: _itemId, _itemName: _itemName)
-                            return
-                        }
-                        self = try Self(_directJSONResume: &parser, _state: 1, _itemId: _itemId, _itemName: _itemName)
                     }
 
                     @inline(never)
-                    private init(_directJSONResume parser: inout _DirectJSONParser, _state: UInt8, _itemId: (Int)? = nil, _itemName: (JSONStringSlice)? = nil) throws(DirectJSONError) {
-                        var _itemId = _itemId
-                        var _itemName = _itemName
-                        var _enterLoop = true
-                        if _state == 0 {
-                            _enterLoop = !parser.consumeObjectEndIfPresent()
-                        } else if _state == 1 {
-                            _enterLoop = try parser.expectCommaOrObjectEnd()
+                    @_lifetime(copy parser, copy __dj_partial)
+                    private nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_partial: consuming _DirectJSONPartial) throws(DirectJSONError) {
+                        var __dj_p = __dj_partial
+                        var __dj_enterLoop = true
+                        if __dj_state == 0 {
+                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
+                        } else if __dj_state == 1 {
+                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
                         }
-                        if _enterLoop {
+                        if __dj_enterLoop {
                             while true {
                                 parser.skipWhitespace()
-                                let _keyOffset = parser.currentOffset
-                                let _key = try parser.readKeySliceAndColon()
-                                switch _key.count {
-                                case 4:
-                                    if _key.matches4(0, 0x6E, 0x61, 0x6D, 0x65) {
-                                        _itemName = try (JSONStringSlice).init(from: &parser)
-                                    } else {
-                                        try _DirectJSONRuntime.failUnknownKey(offset: _keyOffset)
+                                let __dj_keyOffset = parser.currentOffset
+                                let __dj_key = try parser.readKeySliceAndColon()
+                                __dj_match: do {
+                                    switch __dj_key.count {
+                                    case 4:
+                                        if __dj_key.matches4(0, 0x6E, 0x61, 0x6D, 0x65) {
+                                            __dj_p.v1 = try parser.parseStringSlice()
+                                            break __dj_match
+                                        }
+                                    case 7:
+                                        if __dj_key.matches4(0, 0x69, 0x74, 0x65, 0x6D) && __dj_key.matches4(3, 0x6D, 0x5F, 0x69, 0x64) {
+                                            __dj_p.v0 = try parser.parseInt()
+                                            break __dj_match
+                                        }
+                                    case 9:
+                                        if __dj_key.matches8(0, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61, 0x6D) && __dj_key.byte(at: 8) == 0x65 {
+                                            __dj_p.v1 = try parser.parseStringSlice()
+                                            break __dj_match
+                                        }
+                                    default:
+                                        break
                                     }
-                                case 7:
-                                    if _key.matches4(0, 0x69, 0x74, 0x65, 0x6D) && _key.matches4(3, 0x6D, 0x5F, 0x69, 0x64) {
-                                        _itemId = try (Int).init(from: &parser)
-                                    } else {
-                                        try _DirectJSONRuntime.failUnknownKey(offset: _keyOffset)
-                                    }
-                                case 9:
-                                    if _key.matches8(0, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61, 0x6D) && _key.byte(at: 8) == 0x65 {
-                                        _itemName = try (JSONStringSlice).init(from: &parser)
-                                    } else {
-                                        try _DirectJSONRuntime.failUnknownKey(offset: _keyOffset)
-                                    }
-                                default:
-                                    try _DirectJSONRuntime.failUnknownKey(offset: _keyOffset)
+                                    try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)
                                 }
                                 if parser.consumeObjectEndIfPresent() {
                                     break
@@ -460,15 +470,18 @@ struct MacroExpansionTests {
                                 try parser.expectComma()
                             }
                         }
-                        guard let _itemId else {
+                        guard let __dj_val0 = __dj_p.v0 else {
                             try _DirectJSONRuntime.failMissingField("item_id")
                         }
-                        self.itemId = _itemId
-                        guard let _itemName else {
+                        self.itemId = __dj_val0
+                        guard let __dj_val1 = __dj_p.v1 else {
                             try _DirectJSONRuntime.failMissingField("item_name")
                         }
-                        self.itemName = _itemName
+                        self.itemName = __dj_val1
                     }
+                }
+
+                extension ItemView {
                 }
                 """,
             macroSpecs: macros
@@ -489,34 +502,35 @@ struct MacroExpansionTests {
                 }
 
                 extension Status {
-                    init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-                        let _offset = parser.currentOffset
-                        var _key = try parser.readRawKeySlice()
-                        if _key.hasEscape {
-                            _key = try parser.materializeUnescapedKey(_key)
+                    nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                        parser.skipWhitespace()
+                        let __dj_offset = parser.currentOffset
+                        var __dj_key = try parser.readRawKeySlice()
+                        if __dj_key.hasEscape {
+                            __dj_key = try parser.materializeUnescapedKey(__dj_key)
                         }
-                        switch _key.count {
+                        switch __dj_key.count {
                         case 6:
-                            if _key.matches4(0, 0x70, 0x61, 0x75, 0x73) && _key.matches4(2, 0x75, 0x73, 0x65, 0x64) {
+                            if __dj_key.matches4(0, 0x70, 0x61, 0x75, 0x73) && __dj_key.matches4(2, 0x75, 0x73, 0x65, 0x64) {
                                 self = .paused
                                 return
                             } else {
-                                try _DirectJSONRuntime.failInvalidValue(offset: _offset)
+                                try _DirectJSONRuntime.failInvalidValue(offset: __dj_offset)
                             }
                         case 10:
-                            if _key.matches8(0, 0x61, 0x63, 0x74, 0x69, 0x76, 0x65, 0x5F, 0x6E) && _key.matches2(8, 0x6F, 0x77) {
+                            if __dj_key.matches8(0, 0x61, 0x63, 0x74, 0x69, 0x76, 0x65, 0x5F, 0x6E) && __dj_key.matches2(8, 0x6F, 0x77) {
                                 self = .activeNow
                                 return
                             } else {
-                                try _DirectJSONRuntime.failInvalidValue(offset: _offset)
+                                try _DirectJSONRuntime.failInvalidValue(offset: __dj_offset)
                             }
                         default:
-                            try _DirectJSONRuntime.failInvalidValue(offset: _offset)
+                            try _DirectJSONRuntime.failInvalidValue(offset: __dj_offset)
                         }
-                        try _DirectJSONRuntime.failInvalidValue(offset: _offset)
+                        try _DirectJSONRuntime.failInvalidValue(offset: __dj_offset)
                     }
 
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
                         switch self {
                         case .activeNow:
                             writer.writeStaticBytes("\\"active_now\\"")
@@ -544,13 +558,13 @@ struct MacroExpansionTests {
 
                 extension TaggedItem {
                     @inline(__always)
-                    static var _directJSONStaticSize: Int {
+                    nonisolated static var _directJSONStaticSize: Int {
                         48
                     }
 
                     @inline(__always)
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-                        writer.ensureCapacity(Self._directJSONStaticSize)
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                        writer.ensureCapacity(48)
                         writer.writeStaticBytes("{\\"legacy_code\\":")
                         try _DirectJSONRuntime.encodeTransform(CodeTransform.self, self.legacyCode, to: &writer)
                         writer.writeByte(0x7D)
@@ -698,11 +712,12 @@ struct MacroExpansionTests {
                 enum EmptyEnum {}
 
                 extension EmptyEnum {
-                    init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                    nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                        parser.skipWhitespace()
                         try _DirectJSONRuntime.failInvalidValue(offset: parser.currentOffset)
                     }
 
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
                     }
                 }
                 """,
@@ -749,54 +764,52 @@ struct MacroExpansionTests {
 
                 extension TransformHost {
                     @inline(__always)
-                    init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                    nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
                         try parser.expectObjectStart()
                         guard parser.prepareSpeculativeKey(minLength: 7) && parser.curMatches4(0, 0x22, 0x63, 0x6F, 0x64) && parser.curMatches4(3, 0x64, 0x65, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, _state: 0)
+                            self = try Self(_directJSONResume: &parser, 0, nil)
                             return
                         }
                         parser.advanceCur(by: 7)
-                        let _code: Int
+                        let __dj_t0: Int
                         do {
-                            var _tmp: (Int)? = nil;
-                            try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &_tmp);
-                            _code = _tmp!
+                            var __dj_tmp: (Int)? = nil;
+                            try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &__dj_tmp);
+                            __dj_t0 = __dj_tmp!
                         }
                         if parser.consumeObjectEndIfPresent() {
-                            self.code = _code
+                            self.code = __dj_t0
                             return
                         }
-                        if parser.consumeCommaIfPresent() {
-                            self = try Self(_directJSONResume: &parser, _state: 2, _code: _code)
-                            return
-                        }
-                        self = try Self(_directJSONResume: &parser, _state: 1, _code: _code)
+                        self = try Self(_directJSONResume: &parser, parser.consumeCommaIfPresent() ? 2 : 1, __dj_t0)
                     }
 
                     @inline(never)
-                    private init(_directJSONResume parser: inout _DirectJSONParser, _state: UInt8, _code: (Int)? = nil) throws(DirectJSONError) {
-                        var _code = _code
-                        var _enterLoop = true
-                        if _state == 0 {
-                            _enterLoop = !parser.consumeObjectEndIfPresent()
-                        } else if _state == 1 {
-                            _enterLoop = try parser.expectCommaOrObjectEnd()
+                    private nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_p0: (Int)?) throws(DirectJSONError) {
+                        var __dj_v0 = __dj_p0
+                        var __dj_enterLoop = true
+                        if __dj_state == 0 {
+                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
+                        } else if __dj_state == 1 {
+                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
                         }
-                        if _enterLoop {
+                        if __dj_enterLoop {
                             while true {
-                                let _key = try parser.readKeySliceAndColon()
-                                switch _key.count {
-                                case 4:
-                                    if _key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
-                                        do {
-                                            var _tmp: (Int)? = nil;
-                                            try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &_tmp);
-                                            _code = _tmp!
+                                let __dj_key = try parser.readKeySliceAndColon()
+                                __dj_match: do {
+                                    switch __dj_key.count {
+                                    case 4:
+                                        if __dj_key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
+                                            do {
+                                                var __dj_tmp: (Int)? = nil;
+                                                try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &__dj_tmp);
+                                                __dj_v0 = __dj_tmp!
+                                            }
+                                            break __dj_match
                                         }
-                                    } else {
-                                        try parser.skipValue()
+                                    default:
+                                        break
                                     }
-                                default:
                                     try parser.skipValue()
                                 }
                                 if parser.consumeObjectEndIfPresent() {
@@ -805,29 +818,23 @@ struct MacroExpansionTests {
                                 try parser.expectComma()
                             }
                         }
-                        guard let _code else {
+                        guard let __dj_val0 = __dj_v0 else {
                             try _DirectJSONRuntime.failMissingField("code")
                         }
-                        self.code = _code
+                        self.code = __dj_val0
                     }
 
                     @inline(__always)
-                    static var _directJSONStaticSize: Int {
+                    nonisolated static var _directJSONStaticSize: Int {
                         41
                     }
 
                     @inline(__always)
-                    func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-                        writer.ensureCapacity(Self._directJSONStaticSize)
+                    nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
+                        writer.ensureCapacity(41)
                         writer.writeStaticBytes("{\\"code\\":")
                         try _DirectJSONRuntime.encodeTransform(CodeTransform.self, self.code, to: &writer)
                         writer.writeByte(0x7D)
-                    }
-
-                    @inline(__always)
-                    private static func _directJSONCheckEscapable() {
-                        let _esc_code = _DirectJSONRuntime.assertTransformEscapable((Int).self)
-                        _esc_code.verify()
                     }
                 }
                 """,

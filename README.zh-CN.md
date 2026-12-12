@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准 Owned 负载下 **11x–52x 对比 `Codable`**、**4.1x–7.9x 对比 `swift-serialization`**，美化/乱序负载下 **2.8x–3.4x**，并达到与 Rust **`sonic-rs`** 同梯队的吞吐表现），刻意在二进制体积、编译速度与格式通用性上做出了取舍（详见[权衡与局限](#权衡与局限)）。
+**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准 Owned 负载下 **11x–55x 对比 `Codable`**、**3.7x–7.7x 对比 `swift-serialization`**，美化/乱序负载下 **2.3x–3.4x**，且在全部基准项上超越 Rust **`sonic-rs`**），刻意在二进制体积、编译速度与格式通用性上做出了取舍（详见[权衡与局限](#权衡与局限)）。
 
 不同于先构造中间 AST 树或通过运行时 `CodingKey` 字典分发的传统做法，`@DirectJSON` 会在编译期为**每一个**标注的 `struct` 和 `enum` 单独生成量身定制的 UTF-8 解析与序列化代码。
 
@@ -68,28 +68,28 @@ let bytes = try encoder.encodeToBytes(profile)  // [UInt8]
 
 | 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (`Rust 参考`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 54 (1.0x) | 353 (6.5x) | **1731 (32.1x)** | 768 (14.2x) |
-| **Shared-Prefix (16 keys)** | 75 (1.0x) | 306 (4.1x) | **1615 (21.5x)** | 996 (13.3x) |
-| **Medium Nested Feed** | 39 (1.0x) | 211 (5.4x) | **910 (23.3x)** | 549 (14.1x) |
-| **Large Array (5k items)** | 58 (1.0x) | 289 (5.0x) | **1202 (20.7x)** | 743 (12.8x) |
-| **Sparse Projection (1.5k)** | 120 (1.0x) | 341 (2.8x) | **1389 (11.6x)** | 777 (6.5x) |
+| **Small Struct** | 60 (1.0x) | 344 (5.7x) | **1827 (30.5x)** | 633 (10.6x) |
+| **Shared-Prefix (16 keys)** | 78 (1.0x) | 308 (3.9x) | **2356 (30.2x)** | 1005 (12.9x) |
+| **Medium Nested Feed** | 43 (1.0x) | 209 (4.9x) | **1020 (23.7x)** | 551 (12.8x) |
+| **Large Array (5k items)** | 58 (1.0x) | 288 (5.0x) | **1233 (21.3x)** | 747 (12.9x) |
+| **Sparse Projection (1.5k)** | 123 (1.0x) | 375 (3.0x) | **1392 (11.3x)** | 745 (6.1x) |
 
 ### 编码吞吐（MB/s，越高越好）
 
 | 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (`Rust 参考`, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 53 (1.0x) | 219 (4.1x) | **1035 (19.5x)** | 1121 (21.2x) |
-| **Shared-Prefix (16 keys)** | 64 (1.0x) | 291 (4.5x) | **2056 (32.1x)** | 1282 (20.0x) |
-| **Medium Nested Feed** | 43 (1.0x) | 286 (6.7x) | **2262 (52.6x)** | 1157 (26.9x) |
-| **Large Array (5k items)** | 55 (1.0x) | 390 (7.1x) | **2656 (48.3x)** | 1437 (26.1x) |
+| **Small Struct** | 53 (1.0x) | 236 (4.5x) | **1214 (22.9x)** | 1142 (21.5x) |
+| **Shared-Prefix (16 keys)** | 63 (1.0x) | 316 (5.0x) | **2000 (31.7x)** | 1302 (20.7x) |
+| **Medium Nested Feed** | 42 (1.0x) | 331 (7.9x) | **2245 (53.5x)** | 1160 (27.6x) |
+| **Large Array (5k items)** | 55 (1.0x) | 438 (8.0x) | **3005 (54.6x)** | 1435 (26.1x) |
 
 ### 峰值物理内存占用（越低越好）
 
 | 测试负载 | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **解码大数组（`50k` 项，`5.68 MB`）** | 25.58 MB | 13.03 MB *(省 2.0x)* | **6.95 MB** *(省 3.7x)* | **16.0 KB** |
+| **解码大数组（`50k` 项，`5.68 MB`）** | 25.59 MB | 13.05 MB *(省 2.0x)* | **6.95 MB** *(省 3.7x)* | **16.0 KB** |
 | **解码稀疏投影（`15k` 项，`7.61 MB`）** | 20.91 MB | 2.34 MB *(省 8.9x)* | **1.55 MB** *(省 13.5x)* | **16.0 KB** |
-| **编码大数组（`50k` 项 → `5.68 MB`）** | 34.33 MB | 18.33 MB *(省 1.9x)* | **5.72 MB** *(省 6.0x)* | — |
+| **编码大数组（`50k` 项 → `5.68 MB`）** | 34.30 MB | 18.33 MB *(省 1.9x)* | **5.72 MB** *(省 6.0x)* | — |
 
 零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见 [性能基准与内存分析](doc/benchmarks.md)（英文）。
 
@@ -106,7 +106,7 @@ let bytes = try encoder.encodeToBytes(profile)  // [UInt8]
   - 仅支持 `struct` 与 `enum`（不支持 `class` 或继承）。
   - 键策略、日期策略、二进制策略与未知键处理均在编译期通过宏参数固定，不支持运行时在 `Decoder`/`Encoder` 上动态切换。
   - `DirectJSONEncoder` 仅输出紧凑格式 JSON（不支持 `.prettyPrinted`、`.sortedKeys` 以及 `NaN`/`Infinity` 非标准浮点输出），且值为 `nil` 的 `Optional` 属性总是序列化为显式 `null`（不会像 `Codable` 那样省略键）。
-  - 零拷贝视图（`JSONStringSlice` / `RawJSONSlice`）虽通过 `_directJSONCheckEscapable()` 禁止直接嵌入 `@DirectJSON` 模型，但底层持有的是裸指针而非 Swift `~Escapable` 生命周期约束，调用方不得将其逃逸出 `withDecoded` / `forEachElement` / `forEachLine` / `withValue` 闭包作用域。
+  - 零拷贝视图（`JSONStringSlice` / `RawJSONSlice` / `JSONViewArray` 与 `@DirectJSONView`）已采用 Swift 6.4 原生 `~Escapable` 生命周期约束（零字节 `_DirectJSONLifetimeWitness`，切片仍保持 16 字节零开销布局），由编译器在编译期静态禁止逃逸出 `withDecoded` / `forEachElement` / `forEachLine` / `withValue` 闭包或存入 `@DirectJSON` 模型。声明自定义 `: ~Escapable` 视图类型的 target 需启用 `.enableExperimentalFeature("Lifetimes")`。
   - 桥接已有第三方 `Codable` 类型需使用 `JSONCodable<T>`（底层仍走 `Codable`）。
 - **严格的工具链与系统版本门槛**：必须使用 **Swift 6.4+** 且要求 **`macOS 27+` / `iOS 27+`**（依赖 `Span`、`RawSpan`、`OutputSpan`、`UTF8Span`、`InlineArray` 与 typed throws）；而 `Codable` 可直接覆盖全版本 Apple 平台与 Linux。
 - **对比 `sonic-rs` 的公平性与键序敏感度**：解码峰值吞吐前提是 JSON 字段顺序与 Swift 属性声明顺序一致；字段乱序时会零回溯接力进入 `_directJSONResume` Radix Trie 状态机。此外，`sonic-rs` 还具备 x86-64 AVX2/AVX-512 后端、可变懒加载 DOM 与成熟的 `serde` 生态，而 DirectJSON 目前的 SIMD 优化主要聚焦于 Apple Silicon ARM64 NEON。

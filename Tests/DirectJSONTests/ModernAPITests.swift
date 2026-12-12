@@ -130,7 +130,7 @@ enum ActionPayload: Equatable {
 }
 
 @DirectJSONView
-enum ViewEvent: Equatable {
+enum ViewEvent: ~Escapable {
     case heartbeat
     case text(JSONStringSlice)
     case span(raw: RawJSONSlice)
@@ -150,7 +150,7 @@ struct HybridEnvelope: Equatable {
 }
 
 @DirectJSONView
-struct RawSliceEnvelope: Equatable {
+struct RawSliceEnvelope: ~Escapable, BitwiseCopyable {
     let label: JSONStringSlice
     let payload: RawJSONSlice
 }
@@ -388,10 +388,12 @@ struct ModernAPITests {
         #expect(env.bridged.wrappedValue == LegacyCodableSubmodel(kind: "legacy", priority: 9))
 
         try decoder.withDecoded(RawSliceEnvelope.self, from: #"{"label":"demo","payload":{"a":3,"b":"zc"}}"#) { v in
-            #expect(v.label.equals("demo"))
+            let labelMatches = v.label.equals("demo")
+            #expect(labelMatches)
             let decodedPayload = try v.payload.decode(StrictModel.self)
             #expect(decodedPayload == StrictModel(a: 3, b: "zc"))
-            #expect(v.payload.toRawJSON().utf8String == #"{"a":3,"b":"zc"}"#)
+            let rawStr = v.payload.toRawJSON().utf8String
+            #expect(rawStr == #"{"a":3,"b":"zc"}"#)
         }
     }
 

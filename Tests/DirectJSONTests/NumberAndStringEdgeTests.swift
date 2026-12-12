@@ -15,7 +15,7 @@ struct IntBoundariesModel {
 }
 
 @DirectJSONView
-struct StringEdgeModel {
+struct StringEdgeModel: ~Escapable {
     let owned: String
     let slice: JSONStringSlice
 }
@@ -58,7 +58,8 @@ struct NumberAndStringEdgeTests {
         let json = "{\"owned\":\"\(pad)\\n\\t\\\"\\\\\\/\\b\\f\\r\\uD83D\\uDE00tail\",\"slice\":\"\(pad)\\u0041tail\"}"
         try decoder.withDecoded(StringEdgeModel.self, from: json) { decoded in
             #expect(decoded.owned == "\(pad)\n\t\"\\/\u{08}\u{0C}\r\u{1F600}tail")
-            #expect(decoded.slice.hasEscape)
+            let hasEsc = decoded.slice.hasEscape
+            #expect(hasEsc)
             let sliceStr = try decoded.slice.toString()
             #expect(sliceStr == "\(pad)Atail")
         }

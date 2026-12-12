@@ -1,12 +1,14 @@
 import Foundation
+
 #if canImport(Darwin)
-import Darwin
+    import Darwin
 #elseif canImport(Glibc)
-import Glibc
+    import Glibc
 #endif
 
 @usableFromInline
-let directJSONTwoDigitLUT: StaticString = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+let directJSONTwoDigitLUT: StaticString =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
 
 @usableFromInline
 let directJSONHexDigitsLower: StaticString = "0123456789abcdef"
@@ -14,13 +16,10 @@ let directJSONHexDigitsLower: StaticString = "0123456789abcdef"
 public struct JSONWriter: ~Copyable {
     @usableFromInline
     var buffer: UnsafeMutablePointer<UInt8>
-
     @usableFromInline
     var count: Int
-
     @usableFromInline
     var capacity: Int
-
     @usableFromInline
     var isHeapAllocated: Bool
 
@@ -39,22 +38,24 @@ public struct JSONWriter: ~Copyable {
     @inlinable
     @inline(__always)
     init(stackBuffer: UnsafeMutableBufferPointer<UInt8>) {
-        self.buffer = stackBuffer.baseAddress!
+        if let base = stackBuffer.baseAddress, stackBuffer.count > 0 {
+            self.buffer = base
+            self.capacity = stackBuffer.count
+        } else {
+            self.buffer = UnsafeMutablePointer<UInt8>(bitPattern: 1)!
+            self.capacity = 0
+        }
         self.count = 0
-        self.capacity = stackBuffer.count
         self.isHeapAllocated = false
     }
 
-    deinit {
-        if isHeapAllocated {
-            free(buffer)
-        }
-    }
+    deinit { if isHeapAllocated { free(buffer) } }
 
+    /// Single-compare overflow- & negative-safe capacity guard (`0 <= count <= capacity` invariant).
     @inlinable
     @inline(__always)
     public mutating func ensureCapacity(_ additional: Int) {
-        if count &+ additional > capacity {
+        if UInt(bitPattern: additional) > UInt(bitPattern: capacity &- count) {
             grow(additional: additional)
         }
     }
@@ -62,11 +63,14 @@ public struct JSONWriter: ~Copyable {
     @usableFromInline
     @inline(never)
     mutating func grow(additional: Int) {
-        let needed = count &+ additional
-        var newCap = capacity &<< 1
-        if newCap < needed {
-            newCap = needed
-        }
+        precondition(
+            additional >= 0,
+            "JSONWriter.ensureCapacity requires non-negative additional bytes"
+        )
+        let (needed, overflow) = count.addingReportingOverflow(additional)
+        precondition(!overflow && needed >= 0, "JSONWriter buffer size overflow")
+        let doubled = capacity <= (Int.max >> 1) ? (capacity &<< 1) : Int.max
+        let newCap = Swift.max(64, Swift.max(doubled, needed))
         if isHeapAllocated {
             guard let raw = realloc(buffer, newCap) else {
                 fatalError("Out of memory growing JSONWriter buffer")
@@ -77,9 +81,7 @@ public struct JSONWriter: ~Copyable {
                 fatalError("Out of memory growing JSONWriter buffer")
             }
             let ptr = raw.assumingMemoryBound(to: UInt8.self)
-            if count > 0 {
-                ptr.initialize(from: buffer, count: count)
-            }
+            if count > 0 { ptr.initialize(from: buffer, count: count) }
             buffer = ptr
             isHeapAllocated = true
         }
@@ -104,11 +106,15 @@ public struct JSONWriter: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func writeStaticBytes(_ literal: StaticString) {
-        let len = literal.utf8CodeUnitCount
-        guard len > 0 else { return }
-        ensureCapacity(len)
-        buffer.advanced(by: count).initialize(from: literal.utf8Start, count: len)
-        count &+= len
+        if literal.hasPointerRepresentation {
+            let len = literal.utf8CodeUnitCount
+            guard len > 0 else { return }
+            ensureCapacity(len)
+            buffer.advanced(by: count).initialize(from: literal.utf8Start, count: len)
+            count &+= len
+        } else {
+            literal.withUTF8Buffer { writeRawUTF8($0) }
+        }
     }
 
     @inlinable
@@ -122,10 +128,18 @@ public struct JSONWriter: ~Copyable {
 
     @inlinable
     @inline(__always)
+    public mutating func writeRawSpan(_ span: Span<UInt8>) {
+        span.withUnsafeBytes { writeRawUTF8($0.bindMemory(to: UInt8.self)) }
+    }
+
+    @inlinable
+    @inline(__always)
     public mutating func writeNull() {
         ensureCapacity(4)
-        let dst = UnsafeMutableRawPointer(buffer.advanced(by: count))
-        dst.storeBytes(of: UInt32(0x6C6C_756E).littleEndian, as: UInt32.self) // "null"
+        UnsafeMutableRawPointer(buffer.advanced(by: count)).storeBytes(
+            of: UInt32(0x6C6C_756E).littleEndian,
+            as: UInt32.self
+        )
         count &+= 4
     }
 
@@ -134,23 +148,25 @@ public struct JSONWriter: ~Copyable {
     public mutating func writeBool(_ value: Bool) {
         if value {
             ensureCapacity(4)
-            let dst = UnsafeMutableRawPointer(buffer.advanced(by: count))
-            dst.storeBytes(of: UInt32(0x6575_7274).littleEndian, as: UInt32.self) // "true"
+            UnsafeMutableRawPointer(buffer.advanced(by: count)).storeBytes(
+                of: UInt32(0x6575_7274).littleEndian,
+                as: UInt32.self
+            )
             count &+= 4
         } else {
             ensureCapacity(5)
-            let dst = UnsafeMutableRawPointer(buffer.advanced(by: count))
-            dst.storeBytes(of: UInt32(0x736C_6166).littleEndian, as: UInt32.self) // "fals"
-            buffer.advanced(by: count &+ 4).pointee = 0x65 // 'e'
+            UnsafeMutableRawPointer(buffer.advanced(by: count)).storeBytes(
+                of: UInt32(0x736C_6166).littleEndian,
+                as: UInt32.self
+            )
+            buffer.advanced(by: count &+ 4).pointee = 0x65
             count &+= 5
         }
     }
 
     @inlinable
     @inline(__always)
-    public mutating func writeInt(_ value: Int) {
-        writeInt64(Int64(value))
-    }
+    public mutating func writeInt(_ value: Int) { writeInt64(Int64(value)) }
 
     @inlinable
     @inline(__always)
@@ -160,7 +176,7 @@ public struct JSONWriter: ~Copyable {
             return
         }
         ensureCapacity(21)
-        writeByteUnchecked(0x2D) // '-'
+        writeByteUnchecked(0x2D)
         writeUInt64(0 &- UInt64(bitPattern: value))
     }
 
@@ -173,34 +189,24 @@ public struct JSONWriter: ~Copyable {
         }
         if value < 100 {
             ensureCapacity(2)
-            let pairPtr = directJSONTwoDigitLUT.utf8Start.advanced(by: Int(value) &<< 1)
-            let dst = buffer.advanced(by: count)
-            dst.pointee = pairPtr.pointee
-            dst.advanced(by: 1).pointee = pairPtr.advanced(by: 1).pointee
+            writeTwoDigits(Int(value), to: buffer.advanced(by: count))
             count &+= 2
             return
         }
         if value < 10_000 {
             let hi = Int(value / 100)
             let lo = Int(value &- UInt64(hi) &* 100)
-            let lut = directJSONTwoDigitLUT.utf8Start
             if hi >= 10 {
                 ensureCapacity(4)
                 let dst = buffer.advanced(by: count)
-                let pHi = lut.advanced(by: hi &<< 1)
-                let pLo = lut.advanced(by: lo &<< 1)
-                dst.pointee = pHi.pointee
-                dst.advanced(by: 1).pointee = pHi.advanced(by: 1).pointee
-                dst.advanced(by: 2).pointee = pLo.pointee
-                dst.advanced(by: 3).pointee = pLo.advanced(by: 1).pointee
+                writeTwoDigits(hi, to: dst)
+                writeTwoDigits(lo, to: dst.advanced(by: 2))
                 count &+= 4
             } else {
                 ensureCapacity(3)
                 let dst = buffer.advanced(by: count)
-                let pLo = lut.advanced(by: lo &<< 1)
                 dst.pointee = 0x30 &+ UInt8(truncatingIfNeeded: hi)
-                dst.advanced(by: 1).pointee = pLo.pointee
-                dst.advanced(by: 2).pointee = pLo.advanced(by: 1).pointee
+                writeTwoDigits(lo, to: dst.advanced(by: 1))
                 count &+= 3
             }
             return
@@ -211,365 +217,303 @@ public struct JSONWriter: ~Copyable {
     @usableFromInline
     @inline(never)
     mutating func writeUInt64Slow(_ value: UInt64) {
-        ensureCapacity(20)
-        var n = value
-        var scratch = (
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0)
-        )
-        let lut = directJSONTwoDigitLUT.utf8Start
-        withUnsafeMutableBytes(of: &scratch) { raw in
-            let base = raw.bindMemory(to: UInt8.self).baseAddress!
-            var pos = 20
-            while n >= 100 {
-                let q = n / 100
-                let rem = Int(n &- q &* 100)
-                n = q
-                pos &-= 2
-                let pair = lut.advanced(by: rem &<< 1)
-                base.advanced(by: pos).pointee = pair.pointee
-                base.advanced(by: pos &+ 1).pointee = pair.advanced(by: 1).pointee
-            }
-            if n >= 10 {
-                let rem = Int(n)
-                pos &-= 2
-                let pair = lut.advanced(by: rem &<< 1)
-                base.advanced(by: pos).pointee = pair.pointee
-                base.advanced(by: pos &+ 1).pointee = pair.advanced(by: 1).pointee
-            } else {
-                pos &-= 1
-                base.advanced(by: pos).pointee = 0x30 &+ UInt8(truncatingIfNeeded: n)
-            }
-            let len = 20 &- pos
-            buffer.advanced(by: count).initialize(from: base.advanced(by: pos), count: len)
-            count &+= len
-        }
+        let len: Int =
+            value < 100_000_000_000_000_000
+            ? ryuDecimalLength17(value)
+            : (value < 1_000_000_000_000_000_000
+                ? 18 : (value < 10_000_000_000_000_000_000 ? 19 : 20))
+        ensureCapacity(len)
+        writeDecimalDigits(value, length: len, to: buffer.advanced(by: count))
+        count &+= len
     }
 
     @inlinable
     @inline(__always)
     public mutating func writeDouble(_ value: Double) throws(DirectJSONError) {
-        guard value.isFinite else {
-            throw .nonConformingFloat
-        }
+        guard value.isFinite else { throw .nonConformingFloat }
         formatDoubleRyu(value, into: &self)
     }
 
     @inlinable
     @inline(__always)
     public mutating func writeFloat(_ value: Float) throws(DirectJSONError) {
-        guard value.isFinite else {
-            throw .nonConformingFloat
-        }
+        guard value.isFinite else { throw .nonConformingFloat }
         formatFloatRyu(value, into: &self)
     }
 
     @inlinable
     @inline(__always)
     public mutating func writeString(_ value: borrowing String) {
-        value.utf8Span.span.withUnsafeBytes { raw in
-            writeQuotedUTF8(raw.bindMemory(to: UInt8.self))
-        }
+        value.utf8Span.span.withUnsafeBytes { writeQuotedUTF8($0.bindMemory(to: UInt8.self)) }
     }
 
     @inlinable
+    @inline(__always)
+    static func swarQuoteSpecial64(_ w: UInt64) -> UInt64 {
+        let q = w ^ 0x2222_2222_2222_2222
+        let b = w ^ 0x5C5C_5C5C_5C5C_5C5C
+        return
+            (((q &- 0x0101_0101_0101_0101) & ~q) | ((b &- 0x0101_0101_0101_0101) & ~b)
+            | ((w &- 0x2020_2020_2020_2020) & ~w)) & 0x8080_8080_8080_8080
+    }
+
+    @inlinable
+    @inline(__always)
+    static func swarQuoteSpecial32(_ w: UInt32) -> UInt32 {
+        let q = w ^ 0x2222_2222
+        let b = w ^ 0x5C5C_5C5C
+        return (((q &- 0x0101_0101) & ~q) | ((b &- 0x0101_0101) & ~b) | ((w &- 0x2020_2020) & ~w))
+            & 0x8080_8080
+    }
+
+    @inlinable
+    @inline(__always)
     public mutating func writeQuotedUTF8(_ utf8: UnsafeBufferPointer<UInt8>) {
         let len = utf8.count
         guard let start = utf8.baseAddress, len > 0 else {
             ensureCapacity(2)
             let dst = buffer.advanced(by: count)
-            dst.pointee = 0x22
-            dst.advanced(by: 1).pointee = 0x22
+            dst[0] = 0x22
+            dst[1] = 0x22
             count &+= 2
             return
         }
 
-        // Single upfront reserve: opening '"' + closing '"' + 32B slack for speculative SIMD16 stores.
-        ensureCapacity(len &+ 34)
-        var dptr = buffer.advanced(by: count)
-        dptr.pointee = 0x22 // opening '"'
-        dptr = dptr.advanced(by: 1)
+        ensureCapacity(len &+ 2)
+        let openDst = buffer.advanced(by: count)
+        openDst[0] = 0x22
+        let dptr = openDst.advanced(by: 1)
 
-        var p = start
-        let end = start.advanced(by: len)
-
-        while true {
-            let rem = p.distance(to: end)
-            if rem >= 16 {
+        if len >= 16 {
+            var p = start
+            var d = dptr
+            let lastStart = start.advanced(by: len &- 16)
+            while p < lastStart {
                 let v = UnsafeRawPointer(p).loadUnaligned(as: SIMD16<UInt8>.self)
-                UnsafeMutableRawPointer(dptr).storeBytes(of: v, as: SIMD16<UInt8>.self)
-                let bits = simd16StringSpecialBits(v)
-                if bits == 0 {
-                    p = p.advanced(by: 16)
-                    dptr = dptr.advanced(by: 16)
-                    continue
+                if !simd16MaskZero(simd16StringSpecialMask(v)) {
+                    writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
+                    return
                 }
-                let idx = bits.trailingZeroBitCount &>> 2
-                p = p.advanced(by: idx)
-                dptr = dptr.advanced(by: idx)
-                count = buffer.distance(to: dptr)
-                writeEscapedByte(p.pointee)
-                p = p.advanced(by: 1)
-                ensureCapacity(p.distance(to: end) &+ 34)
-                dptr = buffer.advanced(by: count)
-                continue
+                UnsafeMutableRawPointer(d).storeBytes(of: v, as: SIMD16<UInt8>.self)
+                p = p.advanced(by: 16)
+                d = d.advanced(by: 16)
             }
-
-            if rem == 0 {
-                dptr.pointee = 0x22
-                count = buffer.distance(to: dptr) &+ 1
+            let vTail = UnsafeRawPointer(lastStart).loadUnaligned(as: SIMD16<UInt8>.self)
+            if !simd16MaskZero(simd16StringSpecialMask(vTail)) {
+                writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
                 return
             }
-
-            // Short string / tail (1...15 bytes): strictly in-bounds SWAR 8B + 4B + scalar tail.
-            if rem >= 8 {
-                let rawWord = UnsafeRawPointer(p).loadUnaligned(as: UInt64.self)
-                UnsafeMutableRawPointer(dptr).storeBytes(of: rawWord, as: UInt64.self)
-                let w = rawWord.littleEndian
-                let eqQ = w ^ 0x2222_2222_2222_2222
-                let eqB = w ^ 0x5C5C_5C5C_5C5C_5C5C
-                let special =
-                    (((eqQ &- 0x0101_0101_0101_0101) & ~eqQ)
-                    | ((eqB &- 0x0101_0101_0101_0101) & ~eqB)
-                    | ((w &- 0x2020_2020_2020_2020) & ~w))
-                    & 0x8080_8080_8080_8080
-                if special == 0 {
-                    p = p.advanced(by: 8)
-                    dptr = dptr.advanced(by: 8)
-                    continue
-                }
-                let idx = special.trailingZeroBitCount &>> 3
-                p = p.advanced(by: idx)
-                dptr = dptr.advanced(by: idx)
-                count = buffer.distance(to: dptr)
-                writeEscapedByte(p.pointee)
-                p = p.advanced(by: 1)
-                ensureCapacity(p.distance(to: end) &+ 34)
-                dptr = buffer.advanced(by: count)
-                continue
-            }
-
-            if rem >= 4 {
-                let rawWord = UnsafeRawPointer(p).loadUnaligned(as: UInt32.self)
-                UnsafeMutableRawPointer(dptr).storeBytes(of: rawWord, as: UInt32.self)
-                let w = rawWord.littleEndian
-                let eqQ = w ^ 0x2222_2222
-                let eqB = w ^ 0x5C5C_5C5C
-                let special =
-                    (((eqQ &- 0x0101_0101) & ~eqQ)
-                    | ((eqB &- 0x0101_0101) & ~eqB)
-                    | ((w &- 0x2020_2020) & ~w))
-                    & 0x8080_8080
-                if special == 0 {
-                    p = p.advanced(by: 4)
-                    dptr = dptr.advanced(by: 4)
-                    continue
-                }
-                let idx = special.trailingZeroBitCount &>> 3
-                p = p.advanced(by: idx)
-                dptr = dptr.advanced(by: idx)
-                count = buffer.distance(to: dptr)
-                writeEscapedByte(p.pointee)
-                p = p.advanced(by: 1)
-                ensureCapacity(p.distance(to: end) &+ 34)
-                dptr = buffer.advanced(by: count)
-                continue
-            }
-
-            // Remaining 1...3 bytes: scalar fallback.
-            while p < end {
-                let b = p.pointee
-                if b == 0x22 || b == 0x5C || b < 0x20 {
-                    count = buffer.distance(to: dptr)
-                    writeEscapedByte(b)
-                    p = p.advanced(by: 1)
-                    ensureCapacity(p.distance(to: end) &+ 34)
-                    dptr = buffer.advanced(by: count)
-                    continue
-                }
-                dptr.pointee = b
-                p = p.advanced(by: 1)
-                dptr = dptr.advanced(by: 1)
-            }
-            dptr.pointee = 0x22
-            count = buffer.distance(to: dptr) &+ 1
+            UnsafeMutableRawPointer(dptr.advanced(by: len &- 16)).storeBytes(
+                of: vTail,
+                as: SIMD16<UInt8>.self
+            )
+            dptr[len] = 0x22
+            count &+= len &+ 2
             return
         }
+
+        if len >= 8 {
+            let r0 = UnsafeRawPointer(start).loadUnaligned(as: UInt64.self)
+            let r1 = UnsafeRawPointer(start.advanced(by: len &- 8)).loadUnaligned(as: UInt64.self)
+            if (Self.swarQuoteSpecial64(r0.littleEndian) | Self.swarQuoteSpecial64(r1.littleEndian))
+                == 0
+            {
+                UnsafeMutableRawPointer(dptr).storeBytes(of: r0, as: UInt64.self)
+                UnsafeMutableRawPointer(dptr.advanced(by: len &- 8)).storeBytes(
+                    of: r1,
+                    as: UInt64.self
+                )
+                dptr[len] = 0x22
+                count &+= len &+ 2
+                return
+            }
+            writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: start, writtenDst: dptr)
+            return
+        }
+
+        if len >= 4 {
+            let r0 = UnsafeRawPointer(start).loadUnaligned(as: UInt32.self)
+            let r1 = UnsafeRawPointer(start.advanced(by: len &- 4)).loadUnaligned(as: UInt32.self)
+            if (Self.swarQuoteSpecial32(r0.littleEndian) | Self.swarQuoteSpecial32(r1.littleEndian))
+                == 0
+            {
+                UnsafeMutableRawPointer(dptr).storeBytes(of: r0, as: UInt32.self)
+                UnsafeMutableRawPointer(dptr.advanced(by: len &- 4)).storeBytes(
+                    of: r1,
+                    as: UInt32.self
+                )
+                dptr[len] = 0x22
+                count &+= len &+ 2
+                return
+            }
+            writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: start, writtenDst: dptr)
+            return
+        }
+
+        // 1...3 bytes
+        var i = 0
+        while i < len {
+            let b = start[i]
+            if b == 0x22 || b == 0x5C || b < 0x20 {
+                writeQuotedUTF8EscapedSlow(
+                    start: start,
+                    len: len,
+                    resumeAt: start.advanced(by: i),
+                    writtenDst: dptr.advanced(by: i)
+                )
+                return
+            }
+            dptr[i] = b
+            i &+= 1
+        }
+        dptr[len] = 0x22
+        count &+= len &+ 2
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func writeQuotedUTF8EscapedSlow(
+        start: UnsafePointer<UInt8>,
+        len: Int,
+        resumeAt: UnsafePointer<UInt8>,
+        writtenDst: UnsafeMutablePointer<UInt8>
+    ) {
+        count = buffer.distance(to: writtenDst)
+        var p = resumeAt
+        let end = start.advanced(by: len)
+        while p < end {
+            let b = p.pointee
+            if b == 0x22 || b == 0x5C || b < 0x20 { writeEscapedByte(b) } else { writeByte(b) }
+            p = p.advanced(by: 1)
+        }
+        writeByte(0x22)
     }
 
     @usableFromInline
     @inline(never)
     mutating func writeEscapedByte(_ b: UInt8) {
+        let shortCode: UInt8
         switch b {
-        case 0x22: // '"'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x22
-            count &+= 2
-        case 0x5C: // '\'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x5C
-            count &+= 2
-        case 0x08: // '\b'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x62
-            count &+= 2
-        case 0x0C: // '\f'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x66
-            count &+= 2
-        case 0x0A: // '\n'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x6E
-            count &+= 2
-        case 0x0D: // '\r'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x72
-            count &+= 2
-        case 0x09: // '\t'
-            ensureCapacity(2)
-            buffer.advanced(by: count).pointee = 0x5C
-            buffer.advanced(by: count &+ 1).pointee = 0x74
-            count &+= 2
+        case 0x22: shortCode = 0x22
+        case 0x5C: shortCode = 0x5C
+        case 0x08: shortCode = 0x62
+        case 0x0C: shortCode = 0x66
+        case 0x0A: shortCode = 0x6E
+        case 0x0D: shortCode = 0x72
+        case 0x09: shortCode = 0x74
         default:
             ensureCapacity(6)
             let dst = buffer.advanced(by: count)
             let hex = directJSONHexDigitsLower.utf8Start
-            dst.pointee = 0x5C
-            dst.advanced(by: 1).pointee = 0x75
-            dst.advanced(by: 2).pointee = 0x30
-            dst.advanced(by: 3).pointee = 0x30
-            dst.advanced(by: 4).pointee = hex.advanced(by: Int(b >> 4)).pointee
-            dst.advanced(by: 5).pointee = hex.advanced(by: Int(b & 0x0F)).pointee
+            UnsafeMutableRawPointer(dst).storeBytes(
+                of: UInt32(0x3030_755C).littleEndian,
+                as: UInt32.self
+            )
+            dst[4] = hex[Int(b &>> 4)]
+            dst[5] = hex[Int(b & 0x0F)]
             count &+= 6
+            return
         }
+        ensureCapacity(2)
+        buffer[count] = 0x5C
+        buffer[count &+ 1] = shortCode
+        count &+= 2
     }
 
     @inlinable
     @inline(__always)
-    public mutating func writeValue<T: DirectJSONEncodable>(_ value: T) throws(DirectJSONError) {
-        try value.encode(to: &self)
-    }
+    public mutating func writeValue<T: DirectJSONEncodable & ~Escapable>(_ value: borrowing T)
+        throws(DirectJSONError)
+    { try value.encode(to: &self) }
 
     @inlinable
     @inline(__always)
     public mutating func writeRawJSON(_ raw: RawJSON) {
-        raw.data.withUnsafeBytes { rawBuf in
-            writeRawUTF8(rawBuf.bindMemory(to: UInt8.self))
-        }
+        raw.data.withUnsafeBytes { writeRawUTF8($0.bindMemory(to: UInt8.self)) }
     }
 
     @inlinable
     @inline(__always)
-    public mutating func writeRawJSONSlice(_ slice: RawJSONSlice) {
-        writeRawUTF8(slice.utf8)
+    public mutating func writeRawJSONSlice(_ slice: borrowing RawJSONSlice) {
+        guard slice.count > 0 else { return }
+        ensureCapacity(slice.count)
+        buffer.advanced(by: count).initialize(from: slice.start, count: slice.count)
+        count &+= slice.count
     }
 
     @inlinable
     @inline(__always)
-    public mutating func writeStringSlice(_ slice: JSONStringSlice) {
+    public mutating func writeStringSlice(_ slice: borrowing JSONStringSlice) {
         let len = slice.count
         ensureCapacity(len &+ 2)
-        buffer.advanced(by: count).pointee = 0x22
-        count &+= 1
+        writeByteUnchecked(0x22)
         if len > 0 {
             buffer.advanced(by: count).initialize(from: slice.start, count: len)
             count &+= len
         }
-        buffer.advanced(by: count).pointee = 0x22
-        count &+= 1
+        writeByteUnchecked(0x22)
     }
 
     @inlinable
     public mutating func writeObject(
         _ body: (inout JSONObjectWriter) throws(DirectJSONError) -> Void
     ) throws(DirectJSONError) {
-        writeByte(0x7B) // '{'
-        var capturedError: DirectJSONError?
+        writeByte(0x7B)
+        var captured: DirectJSONError?
         withUnsafeMutablePointer(to: &self) { ptr in
             var obj = JSONObjectWriter(writer: ptr)
-            do {
-                try body(&obj)
-            } catch let err as DirectJSONError {
-                capturedError = err
-            } catch {
-                fatalError("Unexpected error: \(error)")
-            }
+            do throws(DirectJSONError) { try body(&obj) } catch { captured = error }
         }
-        if let capturedError {
-            throw capturedError
-        }
-        writeByte(0x7D) // '}'
+        if let captured { throw captured }
+        writeByte(0x7D)
     }
 
     @inlinable
-    public mutating func writeArray(
-        _ body: (inout JSONArrayWriter) throws(DirectJSONError) -> Void
-    ) throws(DirectJSONError) {
-        writeByte(0x5B) // '['
-        var capturedError: DirectJSONError?
+    public mutating func writeArray(_ body: (inout JSONArrayWriter) throws(DirectJSONError) -> Void)
+        throws(DirectJSONError)
+    {
+        writeByte(0x5B)
+        var captured: DirectJSONError?
         withUnsafeMutablePointer(to: &self) { ptr in
             var arr = JSONArrayWriter(writer: ptr)
-            do {
-                try body(&arr)
-            } catch let err as DirectJSONError {
-                capturedError = err
-            } catch {
-                fatalError("Unexpected error: \(error)")
-            }
+            do throws(DirectJSONError) { try body(&arr) } catch { captured = error }
         }
-        if let capturedError {
-            throw capturedError
-        }
-        writeByte(0x5D) // ']'
+        if let captured { throw captured }
+        writeByte(0x5D)
     }
 
     @usableFromInline
-    static func freeBuffer(_ ptr: UnsafeMutablePointer<UInt8>) {
-        free(ptr)
-    }
+    static func freeBuffer(_ ptr: UnsafeMutablePointer<UInt8>) { free(ptr) }
 
     @usableFromInline
     consuming func detachHeapBuffer() -> (UnsafeMutablePointer<UInt8>, Int) {
-        let ptr = buffer
-        let len = count
+        let (ptr, len) = (buffer, count)
         discard self
         return (ptr, len)
     }
 
     public consuming func takeData() -> Data {
-        let ptr = buffer
-        let len = count
-        let heap = isHeapAllocated
+        let (ptr, len, cap, heap) = (buffer, count, capacity, isHeapAllocated)
         discard self
         if heap {
-            return Data(
-                bytesNoCopy: ptr,
-                count: len,
-                deallocator: .free
-            )
+            if len == 0 {
+                free(ptr)
+                return Data()
+            }
+            var finalPtr = ptr
+            if cap > 4096 && cap > len &+ (len &>> 1), let shrunk = realloc(ptr, len) {
+                finalPtr = shrunk.assumingMemoryBound(to: UInt8.self)
+            }
+            return Data(bytesNoCopy: finalPtr, count: len, deallocator: .free)
         }
-        return Data(bytes: ptr, count: len)
+        return len == 0 ? Data() : Data(bytes: ptr, count: len)
     }
 
     public consuming func takeBytes() -> [UInt8] {
-        let src = buffer
-        let len = count
-        let heap = isHeapAllocated
+        let (src, len, heap) = (buffer, count, isHeapAllocated)
         discard self
-        defer {
-            if heap {
-                free(src)
-            }
-        }
-        return Array<UInt8>(capacity: len) { (out: inout OutputSpan<UInt8>) in
+        defer { if heap { free(src) } }
+        return [UInt8](capacity: len) { out in
             out.withUnsafeMutableBufferPointer { dst, initializedCount in
                 if len > 0 {
                     dst.baseAddress!.initialize(from: UnsafePointer(src), count: len)
@@ -582,10 +526,11 @@ public struct JSONWriter: ~Copyable {
     @inlinable
     @inline(__always)
     public borrowing func withSpan<R>(_ body: (Span<UInt8>) throws -> R) throws -> R {
-        let span = Span<UInt8>(
-            _unsafeElements: UnsafeBufferPointer(start: UnsafePointer(buffer), count: count)
-        )
-        return try body(span)
+        let buf =
+            count > 0
+            ? UnsafeBufferPointer(start: UnsafePointer(buffer), count: count)
+            : UnsafeBufferPointer<UInt8>(start: nil, count: 0)
+        return try body(Span<UInt8>(_unsafeElements: buf))
     }
 
     @inlinable
@@ -593,91 +538,64 @@ public struct JSONWriter: ~Copyable {
         destination.removeAll(keepingCapacity: true)
         if count > 0 {
             destination.reserveCapacity(count)
-            destination.append(contentsOf: UnsafeBufferPointer(start: UnsafePointer(buffer), count: count))
+            destination.append(
+                contentsOf: UnsafeBufferPointer(start: UnsafePointer(buffer), count: count)
+            )
         }
     }
 
     public consuming func takeString() -> String {
-        let src = buffer
-        let len = count
-        let heap = isHeapAllocated
+        let (src, len, heap) = (buffer, count, isHeapAllocated)
         discard self
-        defer {
-            if heap {
-                free(src)
-            }
-        }
-        return makeStringFromValidUTF8(UnsafePointer(src), count: len)
+        defer { if heap { free(src) } }
+        return len == 0 ? "" : makeStringFromValidUTF8(UnsafePointer(src), count: len)
     }
 }
 
 public struct JSONObjectWriter: ~Copyable {
     @usableFromInline
     let writer: UnsafeMutablePointer<JSONWriter>
-
     @usableFromInline
-    var isFirst: Bool
+    var isFirst: Bool = true
 
     @inlinable
     @inline(__always)
-    init(writer: UnsafeMutablePointer<JSONWriter>) {
-        self.writer = writer
-        self.isFirst = true
-    }
+    init(writer: UnsafeMutablePointer<JSONWriter>) { self.writer = writer }
+    @inlinable
+    @inline(__always)
+    mutating func sep() { if isFirst { isFirst = false } else { writer.pointee.writeByte(0x2C) } }
 
     @inlinable
     @inline(__always)
-    mutating func writeCommaAndKey(_ key: String) {
-        if isFirst {
-            isFirst = false
-        } else {
-            writer.pointee.writeByte(0x2C) // ','
-        }
-        writer.pointee.writeString(key)
-        writer.pointee.writeByte(0x3A) // ':'
-    }
-
-    @inlinable
-    @inline(__always)
-    mutating func writeCommaAndStaticKey(_ key: StaticString) {
-        if isFirst {
-            isFirst = false
-        } else {
-            writer.pointee.writeByte(0x2C) // ','
-        }
-        key.withUTF8Buffer { utf8 in
-            writer.pointee.writeQuotedUTF8(utf8)
-        }
-        writer.pointee.writeByte(0x3A) // ':'
-    }
-
-    @inlinable
-    @inline(__always)
-    public mutating func writeField<T: DirectJSONEncodable>(
+    public mutating func writeField<T: DirectJSONEncodable & ~Escapable>(
         _ key: String,
-        _ value: T
+        _ value: borrowing T
     ) throws(DirectJSONError) {
-        writeCommaAndKey(key)
+        sep()
+        writer.pointee.writeString(key)
+        writer.pointee.writeByte(0x3A)
         try value.encode(to: &writer.pointee)
     }
-
     @inlinable
     @inline(__always)
-    public mutating func writeField<T: DirectJSONEncodable>(
+    public mutating func writeField<T: DirectJSONEncodable & ~Escapable>(
         _ key: StaticString,
-        _ value: T
+        _ value: borrowing T
     ) throws(DirectJSONError) {
-        writeCommaAndStaticKey(key)
+        sep()
+        key.withUTF8Buffer { writer.pointee.writeQuotedUTF8($0) }
+        writer.pointee.writeByte(0x3A)
         try value.encode(to: &writer.pointee)
     }
-
     @inlinable
     @inline(__always)
     public mutating func writeField(
         _ key: String,
         value body: (inout JSONWriter) throws(DirectJSONError) -> Void
     ) throws(DirectJSONError) {
-        writeCommaAndKey(key)
+        sep()
+        writer.pointee.writeString(key)
+        writer.pointee.writeByte(0x3A)
         try body(&writer.pointee)
     }
 }
@@ -685,40 +603,30 @@ public struct JSONObjectWriter: ~Copyable {
 public struct JSONArrayWriter: ~Copyable {
     @usableFromInline
     let writer: UnsafeMutablePointer<JSONWriter>
-
     @usableFromInline
-    var isFirst: Bool
+    var isFirst: Bool = true
 
     @inlinable
     @inline(__always)
-    init(writer: UnsafeMutablePointer<JSONWriter>) {
-        self.writer = writer
-        self.isFirst = true
-    }
+    init(writer: UnsafeMutablePointer<JSONWriter>) { self.writer = writer }
+    @inlinable
+    @inline(__always)
+    mutating func sep() { if isFirst { isFirst = false } else { writer.pointee.writeByte(0x2C) } }
 
     @inlinable
     @inline(__always)
-    public mutating func write<T: DirectJSONEncodable>(
-        _ value: T
-    ) throws(DirectJSONError) {
-        if isFirst {
-            isFirst = false
-        } else {
-            writer.pointee.writeByte(0x2C) // ','
-        }
+    public mutating func write<T: DirectJSONEncodable & ~Escapable>(_ value: borrowing T)
+        throws(DirectJSONError)
+    {
+        sep()
         try value.encode(to: &writer.pointee)
     }
-
     @inlinable
     @inline(__always)
-    public mutating func write(
-        _ body: (inout JSONWriter) throws(DirectJSONError) -> Void
-    ) throws(DirectJSONError) {
-        if isFirst {
-            isFirst = false
-        } else {
-            writer.pointee.writeByte(0x2C) // ','
-        }
+    public mutating func write(_ body: (inout JSONWriter) throws(DirectJSONError) -> Void)
+        throws(DirectJSONError)
+    {
+        sep()
         try body(&writer.pointee)
     }
 }

@@ -29,7 +29,10 @@ let package = Package(
         ),
         .target(
             name: "DirectJSON",
-            dependencies: ["DirectJSONMacros"]
+            dependencies: ["DirectJSONMacros"],
+            swiftSettings: [
+                .enableExperimentalFeature("Lifetimes"),
+            ]
         ),
         .testTarget(
             name: "DirectJSONTests",
@@ -39,6 +42,9 @@ let package = Package(
                 .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
                 .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
                 .product(name: "SwiftSyntaxMacrosGenericTestSupport", package: "swift-syntax"),
+            ],
+            swiftSettings: [
+                .enableExperimentalFeature("Lifetimes"),
             ]
         ),
     ]

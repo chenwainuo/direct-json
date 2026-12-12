@@ -1,56 +1,80 @@
 import Foundation
 
+// MARK: - Primitives
+
+@inlinable
+@inline(__always)
+func _djDecodeSigned<T: FixedWidthInteger & SignedInteger>(from parser: inout _DirectJSONParser)
+    throws(DirectJSONError) -> T
+{
+    _ = parser.peekNonWhitespaceByte()
+    let offset = parser.currentOffset
+    guard let v = T(exactly: try parser.parseInt64()) else {
+        try _DirectJSONRuntime.failNumberOverflow(offset: offset)
+    }
+    return v
+}
+
+@inlinable
+@inline(__always)
+func _djDecodeUnsigned<T: FixedWidthInteger & UnsignedInteger>(from parser: inout _DirectJSONParser)
+    throws(DirectJSONError) -> T
+{
+    _ = parser.peekNonWhitespaceByte()
+    let offset = parser.currentOffset
+    guard let v = T(exactly: try parser.parseUInt64()) else {
+        try _DirectJSONRuntime.failNumberOverflow(offset: offset)
+    }
+    return v
+}
+
+@inlinable
+@inline(__always)
+func _djEstimateCollectionSize(count: Int, perElement: Int) -> Int {
+    let (prod, ov) = count.multipliedReportingOverflow(by: perElement)
+    return ov ? Int.max : (prod &+ 2)
+}
+
 extension Bool: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 5 }
-
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseBool()
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeBool(self)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeBool(self) }
 }
 
 extension String: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 24 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int { utf8.count &+ 2 }
-
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseString()
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeString(self)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeString(self) }
 }
 
 extension Double: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 12 }
-
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseDouble()
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
@@ -62,13 +86,11 @@ extension Float: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 12 }
-
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseFloat()
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
@@ -83,19 +105,11 @@ extension Int: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseInt64()
-        guard let converted = Int(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try parser.parseInt()
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeInt(self)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeInt(self) }
 }
 
 extension Int8: DirectJSONDecodable, DirectJSONEncodable {
@@ -105,19 +119,11 @@ extension Int8: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseInt64()
-        guard let converted = Int8(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeSigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeInt64(Int64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeInt64(Int64(self)) }
 }
 
 extension Int16: DirectJSONDecodable, DirectJSONEncodable {
@@ -127,19 +133,11 @@ extension Int16: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseInt64()
-        guard let converted = Int16(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeSigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeInt64(Int64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeInt64(Int64(self)) }
 }
 
 extension Int32: DirectJSONDecodable, DirectJSONEncodable {
@@ -149,19 +147,11 @@ extension Int32: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseInt64()
-        guard let converted = Int32(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeSigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeInt64(Int64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeInt64(Int64(self)) }
 }
 
 extension Int64: DirectJSONDecodable, DirectJSONEncodable {
@@ -173,12 +163,9 @@ extension Int64: DirectJSONDecodable, DirectJSONEncodable {
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseInt64()
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeInt64(self)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeInt64(self) }
 }
 
 extension UInt: DirectJSONDecodable, DirectJSONEncodable {
@@ -188,19 +175,15 @@ extension UInt: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseUInt64()
-        guard let converted = UInt(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        #if arch(arm64) || arch(x86_64)
+            self = UInt(try parser.parseUInt64())
+        #else
+            self = try _djDecodeUnsigned(from: &parser)
+        #endif
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeUInt64(UInt64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeUInt64(UInt64(self)) }
 }
 
 extension UInt8: DirectJSONDecodable, DirectJSONEncodable {
@@ -210,19 +193,11 @@ extension UInt8: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseUInt64()
-        guard let converted = UInt8(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeUnsigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeUInt64(UInt64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeUInt64(UInt64(self)) }
 }
 
 extension UInt16: DirectJSONDecodable, DirectJSONEncodable {
@@ -232,19 +207,11 @@ extension UInt16: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseUInt64()
-        guard let converted = UInt16(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeUnsigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeUInt64(UInt64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeUInt64(UInt64(self)) }
 }
 
 extension UInt32: DirectJSONDecodable, DirectJSONEncodable {
@@ -254,19 +221,11 @@ extension UInt32: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let offset = parser.currentOffset
-        let raw = try parser.parseUInt64()
-        guard let converted = UInt32(exactly: raw) else {
-            try _DirectJSONRuntime.failNumberOverflow(offset: offset)
-        }
-        self = converted
+        self = try _djDecodeUnsigned(from: &parser)
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeUInt64(UInt64(self))
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeUInt64(UInt64(self)) }
 }
 
 extension UInt64: DirectJSONDecodable, DirectJSONEncodable {
@@ -278,13 +237,12 @@ extension UInt64: DirectJSONDecodable, DirectJSONEncodable {
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try parser.parseUInt64()
     }
-
     @inlinable
     @inline(__always)
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeUInt64(self)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeUInt64(self) }
 }
+
+// MARK: - Foundation Types
 
 extension Date: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
@@ -295,7 +253,6 @@ extension Date: DirectJSONDecodable, DirectJSONEncodable {
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try _DirectJSONRuntime.decodeISO8601Date(from: &parser)
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
@@ -307,7 +264,6 @@ extension Data: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 64 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int { ((count &+ 2) / 3) &* 4 &+ 2 }
@@ -316,7 +272,6 @@ extension Data: DirectJSONDecodable, DirectJSONEncodable {
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try _DirectJSONRuntime.decodeBase64Data(from: &parser)
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) {
@@ -333,7 +288,6 @@ extension UUID: DirectJSONDecodable, DirectJSONEncodable {
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
         self = try _DirectJSONRuntime.decodeUUID(from: &parser)
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) {
@@ -344,6 +298,7 @@ extension UUID: DirectJSONDecodable, DirectJSONEncodable {
 extension URL: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+        _ = parser.peekNonWhitespaceByte()
         let offset = parser.currentOffset
         let str = try parser.parseString()
         guard !str.isEmpty, let url = URL(string: str) else {
@@ -351,53 +306,67 @@ extension URL: DirectJSONDecodable, DirectJSONEncodable {
         }
         self = url
     }
-
     @inlinable
-    public func encode(to writer: inout JSONWriter) {
-        writer.writeString(absoluteString)
-    }
+    public func encode(to writer: inout JSONWriter) { writer.writeString(absoluteString) }
 }
 
 extension Decimal: DirectJSONDecodable, DirectJSONEncodable {
     @inlinable
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        let b = parser.peekNonWhitespaceByte()
-        let offset = parser.currentOffset
-        guard parser.remainingBytes > 0 else {
-            throw .unexpectedEOF
+        let dec = try parser.core.parseDecimalSlow()
+        if dec.mantissa == 0 {
+            self = Decimal(0)
+            return
         }
-        guard b == 0x2D || (b >= 0x30 && b <= 0x39) else {
-            throw .invalidNumber(offset: offset)
+        if !dec.needsFallback && dec.totalExp10 >= -128 && dec.totalExp10 <= 127 {
+            var m = dec.mantissa
+            var e = dec.totalExp10
+            while e < 127 && (m % 10) == 0 {
+                m /= 10
+                e &+= 1
+            }
+            let m0 = UInt16(truncatingIfNeeded: m)
+            let m1 = UInt16(truncatingIfNeeded: m &>> 16)
+            let m2 = UInt16(truncatingIfNeeded: m &>> 32)
+            let m3 = UInt16(truncatingIfNeeded: m &>> 48)
+            let len: UInt32 = m3 != 0 ? 4 : (m2 != 0 ? 3 : (m1 != 0 ? 2 : 1))
+            self = Decimal(
+                _exponent: Int32(e),
+                _length: len,
+                _isNegative: dec.isNegative ? 1 : 0,
+                _isCompact: 1,
+                _reserved: 0,
+                _mantissa: (m0, m1, m2, m3, 0, 0, 0, 0)
+            )
+            return
         }
-        let (ptr, count) = try parser.readRawValueSlice()
-        let str = makeStringFromValidUTF8(ptr, count: count)
-        guard let value = Decimal(string: str, locale: Locale(identifier: "en_US_POSIX")),
-              !value.isNaN
-        else {
-            try _DirectJSONRuntime.failInvalidValue(offset: offset)
-        }
+        let str = makeStringFromValidUTF8(
+            dec.numStart,
+            count: dec.numStart.distance(to: dec.numEnd)
+        )
+        guard let value = Decimal(string: str, locale: _DirectJSONRuntime.posixLocale), !value.isNaN
+        else { try _DirectJSONRuntime.failInvalidValue(offset: dec.startOffset) }
         self = value
     }
 
     @inlinable
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-        guard !isNaN else {
-            throw .nonConformingFloat
-        }
-        var desc = description
-        desc.withUTF8 { utf8 in
-            writer.writeRawUTF8(utf8)
+        guard !isNaN else { throw .nonConformingFloat }
+        description.utf8Span.span.withUnsafeBytes {
+            writer.writeRawUTF8($0.bindMemory(to: UInt8.self))
         }
     }
 }
+
+// MARK: - RawRepresentable & Optional (~Escapable aware)
 
 extension DirectJSONViewDecodable where Self: RawRepresentable, RawValue: DirectJSONViewDecodable {
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
+        _ = parser.peekNonWhitespaceByte()
         let offset = parser.currentOffset
-        let raw = try RawValue(from: &parser)
-        guard let value = Self(rawValue: raw) else {
+        guard let value = Self(rawValue: try RawValue(from: &parser)) else {
             try _DirectJSONRuntime.failInvalidValue(offset: offset)
         }
         self = value
@@ -412,44 +381,40 @@ extension DirectJSONEncodable where Self: RawRepresentable, RawValue: DirectJSON
     }
 }
 
-extension Optional: DirectJSONViewDecodable where Wrapped: DirectJSONViewDecodable {
+extension Optional: DirectJSONViewDecodable where Wrapped: DirectJSONViewDecodable & ~Escapable {
     @inlinable
     @inline(__always)
+    @_lifetime(copy parser)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
-        if parser.consumeNullIfPresent() {
-            self = nil
-        } else {
-            self = try Wrapped(from: &parser)
-        }
+        self = parser.consumeNullIfPresent() ? nil : try Wrapped(from: &parser)
     }
 }
 
 extension Optional: DirectJSONDecodable where Wrapped: DirectJSONDecodable {}
 
-extension Optional: DirectJSONEncodable where Wrapped: DirectJSONEncodable {
+extension Optional: DirectJSONEncodable where Wrapped: DirectJSONEncodable & ~Escapable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { Wrapped._directJSONStaticSize }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int {
         switch self {
-        case let .some(wrapped): return wrapped._directJSONEstimatedSize
-        case .none: return 4
+        case .some(let w): w._directJSONEstimatedSize
+        case .none: 4
         }
     }
-
     @inlinable
     @inline(__always)
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-        guard let unwrapped = self else {
-            writer.writeNull()
-            return
+        switch self {
+        case .some(let w): try w.encode(to: &writer)
+        case .none: writer.writeNull()
         }
-        try unwrapped.encode(to: &writer)
     }
 }
+
+// MARK: - Containers
 
 extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable {
     @inlinable
@@ -460,26 +425,20 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
         firstElement: Element?
     ) throws(DirectJSONError) -> [Element] {
         var hasMore = false
-        var result = try Array<Element>(capacity: capacity) { (output: inout OutputSpan<Element>) throws(DirectJSONError) in
-            if let firstElement {
-                output.append(firstElement)
-            }
+        var result = try [Element](capacity: capacity) {
+            (output: inout OutputSpan<Element>) throws(DirectJSONError) in
+            if let firstElement { output.append(firstElement) }
             while output.freeCapacity > 0 {
                 output.append(try Element(from: &parser))
-                if parser.consumeArrayEndIfPresent() {
-                    return
-                }
+                if parser.consumeArrayEndIfPresent() { return }
                 try parser.expectComma()
             }
             hasMore = true
         }
-
         if hasMore {
             while true {
                 try result.append(Element(from: &parser))
-                if parser.consumeArrayEndIfPresent() {
-                    break
-                }
+                if parser.consumeArrayEndIfPresent() { break }
                 try parser.expectComma()
             }
         }
@@ -488,20 +447,22 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
 
     @inlinable
     @inline(__always)
-    static func _directJSONDecodeAdaptive(
-        from parser: inout _DirectJSONParser
-    ) throws(DirectJSONError) -> [Element] {
+    static func _directJSONDecodeAdaptive(from parser: inout _DirectJSONParser)
+        throws(DirectJSONError) -> [Element]
+    {
         let elemStart = parser.currentOffset
         let first = try Element(from: &parser)
-        if parser.consumeArrayEndIfPresent() {
-            return [first]
-        }
+        if parser.consumeArrayEndIfPresent() { return [first] }
         try parser.expectComma()
         let firstBytes = Swift.max(2, parser.currentOffset &- elemStart)
         let hint: Int
         if parser.nestingDepth == 1 {
             let est = parser.remainingBytes / firstBytes
-            hint = Swift.min(65_536, Swift.max(4, est &+ (est &>> 3) &+ 2))
+            let maxCap = _directJSONMaxPreallocCount(
+                remainingBytes: parser.remainingBytes,
+                stride: MemoryLayout<Element>.stride
+            )
+            hint = Swift.min(Swift.min(65_536, maxCap), Swift.max(4, est &+ (est &>> 3) &+ 2))
         } else {
             hint = 8
         }
@@ -515,20 +476,20 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
             self = []
             return
         }
-
-        switch parser.arrayAllocationStrategy {
-        case .adaptive:
+        if parser.arrayAllocationStrategy == .exactPrescan,
+            let exactCount = parser.prescanArrayCount()
+        {
+            let maxCap = _directJSONMaxPreallocCount(
+                remainingBytes: parser.remainingBytes,
+                stride: MemoryLayout<Element>.stride
+            )
+            self = try Self._directJSONDecodeElements(
+                from: &parser,
+                capacity: Swift.min(maxCap, Swift.max(1, exactCount)),
+                firstElement: nil
+            )
+        } else {
             self = try Self._directJSONDecodeAdaptive(from: &parser)
-        case .exactPrescan:
-            if let exactCount = parser.prescanArrayCount() {
-                self = try Self._directJSONDecodeElements(
-                    from: &parser,
-                    capacity: Swift.max(1, exactCount),
-                    firstElement: nil
-                )
-            } else {
-                self = try Self._directJSONDecodeAdaptive(from: &parser)
-            }
         }
     }
 }
@@ -539,31 +500,37 @@ extension Array: DirectJSONEncodable where Element: DirectJSONEncodable {
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 256 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int {
-        count &* Element._directJSONStaticSize &+ 2
+        _djEstimateCollectionSize(count: count, perElement: Element._directJSONStaticSize)
     }
 
     @inlinable
     public func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
-        let span = self.span
-        let n = span.count
+        let n = count
         if n == 0 {
             writer.writeStaticBytes("[]")
             return
         }
-        writer.ensureCapacity(n &* Element._directJSONStaticSize &+ 2)
-        writer.writeByte(0x5B) // '['
-        try span[unchecked: 0].encode(to: &writer)
-        var i = 1
-        while i < n {
-            writer.writeByte(0x2C) // ','
-            try span[unchecked: i].encode(to: &writer)
-            i &+= 1
+        let est = _directJSONEstimatedSize
+        if est <= 16_777_218 { writer.ensureCapacity(est) }
+        writer.writeByte(0x5B)
+        var caught: DirectJSONError?
+        withUnsafeBufferPointer { buf in
+            let base = buf.baseAddress!
+            do throws(DirectJSONError) {
+                try base.pointee.encode(to: &writer)
+                var i = 1
+                while i < n {
+                    writer.writeByte(0x2C)
+                    try base.advanced(by: i).pointee.encode(to: &writer)
+                    i &+= 1
+                }
+            } catch { caught = error }
         }
-        writer.writeByte(0x5D) // ']'
+        if let caught { throw caught }
+        writer.writeByte(0x5D)
     }
 }
 
@@ -575,9 +542,7 @@ extension Set: DirectJSONViewDecodable where Element: DirectJSONViewDecodable & 
         if !parser.consumeArrayEndIfPresent() {
             while true {
                 try result.insert(Element(from: &parser))
-                if parser.consumeArrayEndIfPresent() {
-                    break
-                }
+                if parser.consumeArrayEndIfPresent() { break }
                 try parser.expectComma()
             }
         }
@@ -591,11 +556,10 @@ extension Set: DirectJSONEncodable where Element: DirectJSONEncodable & Hashable
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 128 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int {
-        count &* Element._directJSONStaticSize &+ 2
+        _djEstimateCollectionSize(count: count, perElement: Element._directJSONStaticSize)
     }
 
     @inlinable
@@ -604,18 +568,15 @@ extension Set: DirectJSONEncodable where Element: DirectJSONEncodable & Hashable
             writer.writeStaticBytes("[]")
             return
         }
-        writer.ensureCapacity(count &* Element._directJSONStaticSize &+ 2)
-        writer.writeByte(0x5B) // '['
-        var isFirst = true
+        let est = _directJSONEstimatedSize
+        if est <= 16_777_218 { writer.ensureCapacity(est) }
+        writer.writeByte(0x5B)
+        var first = true
         for element in self {
-            if isFirst {
-                isFirst = false
-            } else {
-                writer.writeByte(0x2C) // ','
-            }
+            if first { first = false } else { writer.writeByte(0x2C) }
             try element.encode(to: &writer)
         }
-        writer.writeByte(0x5D) // ']'
+        writer.writeByte(0x5D)
     }
 }
 
@@ -629,9 +590,7 @@ extension Dictionary: DirectJSONViewDecodable where Key == String, Value: Direct
                 let key = try parser.parseString()
                 try parser.expectColon()
                 result[key] = try Value(from: &parser)
-                if parser.consumeObjectEndIfPresent() {
-                    break
-                }
+                if parser.consumeObjectEndIfPresent() { break }
                 try parser.expectComma()
             }
         }
@@ -645,11 +604,10 @@ extension Dictionary: DirectJSONEncodable where Key == String, Value: DirectJSON
     @inlinable
     @inline(__always)
     public static var _directJSONStaticSize: Int { 128 }
-
     @inlinable
     @inline(__always)
     public var _directJSONEstimatedSize: Int {
-        count &* (Value._directJSONStaticSize &+ 16) &+ 2
+        _djEstimateCollectionSize(count: count, perElement: Value._directJSONStaticSize &+ 16)
     }
 
     @inlinable
@@ -658,19 +616,16 @@ extension Dictionary: DirectJSONEncodable where Key == String, Value: DirectJSON
             writer.writeStaticBytes("{}")
             return
         }
-        writer.ensureCapacity(count &* (Value._directJSONStaticSize &+ 16) &+ 2)
-        writer.writeByte(0x7B) // '{'
-        var isFirst = true
+        let est = _directJSONEstimatedSize
+        if est <= 16_777_218 { writer.ensureCapacity(est) }
+        writer.writeByte(0x7B)
+        var first = true
         for (key, value) in self {
-            if isFirst {
-                isFirst = false
-            } else {
-                writer.writeByte(0x2C) // ','
-            }
+            if first { first = false } else { writer.writeByte(0x2C) }
             writer.writeString(key)
-            writer.writeByte(0x3A) // ':'
+            writer.writeByte(0x3A)
             try value.encode(to: &writer)
         }
-        writer.writeByte(0x7D) // '}'
+        writer.writeByte(0x7D)
     }
 }
