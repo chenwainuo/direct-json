@@ -945,6 +945,30 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func parseString() throws(DirectJSONError) -> String {
+        var p = cur
+        if p < end {
+            if p.pointee == 0x20 { p = p.advanced(by: 1) }
+            if p.distance(to: end) >= 17 && p.pointee == 0x22 {
+                let start = p.advanced(by: 1)
+                if let idx = simd16FirstHitIndex(
+                    simd16StringFastStopMask(
+                        UnsafeRawPointer(start).loadUnaligned(as: SIMD16<UInt8>.self)
+                    )
+                ) {
+                    let hit = start.advanced(by: idx)
+                    if hit.pointee == 0x22 {
+                        cur = hit.advanced(by: 1)
+                        return makeStringFromValidUTF8(start, count: idx, isKnownASCII: true)
+                    }
+                }
+            }
+        }
+        return try parseStringSlow()
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func parseStringSlow() throws(DirectJSONError) -> String {
         let opening = peekNonWhitespaceByte()
         guard opening == 0x22 else { try failUnexpected(opening, expected: .string) }
         let start = cur.advanced(by: 1)

@@ -69,11 +69,11 @@ Measured on Apple Silicon (`arm64-apple-darwin`) against `Codable` (`JSONDecoder
 
 | Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 59 MB/s<br>(1.0x) | 345 MB/s<br>(5.8x) | **1907 MB/s**<br>**(32.3x)** | 633 MB/s<br>(10.7x) |
-| **Shared-Prefix**<br>(16 keys) | 79 MB/s<br>(1.0x) | 306 MB/s<br>(3.9x) | **2388 MB/s**<br>**(30.4x)** | 1005 MB/s<br>(12.7x) |
-| **Nested Feed** | 43 MB/s<br>(1.0x) | 209 MB/s<br>(4.9x) | **1105 MB/s**<br>**(25.7x)** | 551 MB/s<br>(12.8x) |
-| **Large Array**<br>(5k items) | 58 MB/s<br>(1.0x) | 286 MB/s<br>(4.9x) | **1411 MB/s**<br>**(24.3x)** | 747 MB/s<br>(12.9x) |
-| **Sparse Projection**<br>(1.5k) | 122 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1675 MB/s**<br>**(13.7x)** | 745 MB/s<br>(6.1x) |
+| **Small Struct** | 60 MB/s<br>(1.0x) | 347 MB/s<br>(5.8x) | **2036 MB/s**<br>**(34.1x)** | 633 MB/s<br>(10.6x) |
+| **Shared-Prefix**<br>(16 keys) | 78 MB/s<br>(1.0x) | 309 MB/s<br>(4.0x) | **2371 MB/s**<br>**(30.4x)** | 1005 MB/s<br>(12.9x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 208 MB/s<br>(5.0x) | **1100 MB/s**<br>**(26.1x)** | 551 MB/s<br>(13.1x) |
+| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 287 MB/s<br>(4.9x) | **1424 MB/s**<br>**(24.1x)** | 747 MB/s<br>(12.7x) |
+| **Sparse Projection**<br>(1.5k) | 123 MB/s<br>(1.0x) | 370 MB/s<br>(3.0x) | **1675 MB/s**<br>**(13.6x)** | 745 MB/s<br>(6.1x) |
 
 ### Encoding Throughput (higher is better)
 
