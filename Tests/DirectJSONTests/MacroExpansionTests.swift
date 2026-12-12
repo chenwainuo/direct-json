@@ -138,10 +138,9 @@ struct MacroExpansionTests {
                                     }
                                     try parser.skipValue()
                                 }
-                                if parser.consumeObjectEndIfPresent() {
+                                if !(try parser.expectCommaOrObjectEnd()) {
                                     break
                                 }
-                                try parser.expectComma()
                             }
                         }
                         guard let __dj_val0 = __dj_v0 else {
@@ -464,10 +463,9 @@ struct MacroExpansionTests {
                                     }
                                     try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)
                                 }
-                                if parser.consumeObjectEndIfPresent() {
+                                if !(try parser.expectCommaOrObjectEnd()) {
                                     break
                                 }
-                                try parser.expectComma()
                             }
                         }
                         guard let __dj_val0 = __dj_p.v0 else {
@@ -812,10 +810,9 @@ struct MacroExpansionTests {
                                     }
                                     try parser.skipValue()
                                 }
-                                if parser.consumeObjectEndIfPresent() {
+                                if !(try parser.expectCommaOrObjectEnd()) {
                                     break
                                 }
-                                try parser.expectComma()
                             }
                         }
                         guard let __dj_val0 = __dj_v0 else {

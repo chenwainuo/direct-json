@@ -1554,3 +1554,13 @@ do {
     print("stringInterning = true   : \(formatDouble(m1))ms (\(formatDouble(mb1, decimals: 0))MB/s) | Speedup: \(formatDouble(m0 / m1))x")
     print(String(repeating: "-", count: 100))
 }
+
+try runYYJSONBenchmarkSuite(
+    smallData: smallPayload,
+    sharedData: sharedPrefixPayload,
+    feedData: mediumFeedPayload,
+    largeData: largeArrayPayload,
+    sparseData: sparsePayload,
+    prettyFeedData: prettyMediumFeedPayload,
+    reversedFeedData: reversedMediumFeedPayload
+)

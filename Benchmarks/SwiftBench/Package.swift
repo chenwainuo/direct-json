@@ -18,6 +18,7 @@ let package = Package(
     dependencies: [
         .package(path: "../.."),
         .package(url: "https://github.com/swiftlang/swift-serialization.git", branch: "main"),
+        .package(url: "https://github.com/ibireme/yyjson.git", from: "0.13.0"),
     ],
     targets: [
         .executableTarget(
@@ -26,6 +27,7 @@ let package = Package(
                 .product(name: "DirectJSON", package: rootPackageIdentity),
                 .product(name: "Serialization", package: "swift-serialization"),
                 .product(name: "SerializationJSON", package: "swift-serialization"),
+                .product(name: "yyjson", package: "yyjson"),
             ],
             swiftSettings: [
                 .enableExperimentalFeature("Lifetimes"),

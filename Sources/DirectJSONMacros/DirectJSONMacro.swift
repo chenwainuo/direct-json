@@ -1757,8 +1757,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             mismatch.forEach { lines.append("\(indent)    \($0)") }
             lines.append("\(indent)}")
         }
-        lines.append("\(indent)if parser.consumeObjectEndIfPresent() { break }")
-        lines.append("\(indent)try parser.expectComma()")
+        lines.append("\(indent)if !(try parser.expectCommaOrObjectEnd()) { break }")
     }
 
     private static func emitTrieDispatchSingleExit(
