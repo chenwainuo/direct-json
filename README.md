@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**DirectJSON** is a **performance-first** macro-driven JSON encoder and decoder for **Swift 6.4**, prioritizing peak throughput (**11x–55x over `Codable`**, **3.7x–7.7x over `swift-serialization`** on standard owned payloads and **2.3x–3.4x** on pretty/out-of-order payloads, outperforming Rust's **`sonic-rs`** across every fixture) over binary size, build speed, and format generality (see [Trade-offs & Limitations](#trade-offs--limitations)).
+**DirectJSON** is a **performance-first** macro-driven JSON encoder and decoder for **Swift 6.4**, prioritizing peak throughput (**14x–53x over `Codable`**, **4.8x–7.8x over `swift-serialization`** across standard, pretty-printed, and out-of-order owned payloads, outperforming **C `yyjson 0.13.0`** → Swift struct across all 7 decode and 4 encode workloads and Rust's **`sonic-rs`** across every fixture) over binary size, build speed, and format generality (see [Trade-offs & Limitations](#trade-offs--limitations)).
 
 Instead of building an intermediate AST or dispatching through runtime `CodingKey` dictionaries, `@DirectJSON` expands at compile time to generate dedicated, tailor-made UTF-8 parsing and serialization code for **each individual `struct` and `enum`** you annotate.
 
@@ -69,28 +69,28 @@ Measured on Apple Silicon (`arm64-apple-darwin`) against `Codable` (`JSONDecoder
 
 | Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 60 MB/s<br>(1.0x) | 347 MB/s<br>(5.8x) | **2036 MB/s**<br>**(34.1x)** | 633 MB/s<br>(10.6x) |
-| **Shared-Prefix**<br>(16 keys) | 78 MB/s<br>(1.0x) | 309 MB/s<br>(4.0x) | **2371 MB/s**<br>**(30.4x)** | 1005 MB/s<br>(12.9x) |
-| **Nested Feed** | 42 MB/s<br>(1.0x) | 208 MB/s<br>(5.0x) | **1100 MB/s**<br>**(26.1x)** | 551 MB/s<br>(13.1x) |
-| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 287 MB/s<br>(4.9x) | **1424 MB/s**<br>**(24.1x)** | 747 MB/s<br>(12.7x) |
-| **Sparse Projection**<br>(1.5k) | 123 MB/s<br>(1.0x) | 370 MB/s<br>(3.0x) | **1675 MB/s**<br>**(13.6x)** | 745 MB/s<br>(6.1x) |
+| **Small Struct** | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 633 MB/s<br>(10.4x) |
+| **Shared-Prefix**<br>(16 keys) | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | **2393 MB/s**<br>**(29.8x)** | 1005 MB/s<br>(12.6x) |
+| **Nested Feed** | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 MB/s**<br>**(31.4x)** | 551 MB/s<br>(12.8x) |
+| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 MB/s**<br>**(24.8x)** | 747 MB/s<br>(12.7x) |
+| **Sparse Projection**<br>(1.5k) | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 MB/s**<br>**(14.3x)** | 745 MB/s<br>(6.0x) |
 
 ### Encoding Throughput (higher is better)
 
 | Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (Rust, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 51 MB/s<br>(1.0x) | 227 MB/s<br>(4.5x) | **1252 MB/s**<br>**(24.5x)** | 1142 MB/s<br>(22.4x) |
-| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 314 MB/s<br>(4.8x) | **2187 MB/s**<br>**(33.6x)** | 1302 MB/s<br>(20.0x) |
-| **Nested Feed** | 42 MB/s<br>(1.0x) | 332 MB/s<br>(7.9x) | **2279 MB/s**<br>**(54.3x)** | 1160 MB/s<br>(27.6x) |
-| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 447 MB/s<br>(8.0x) | **3037 MB/s**<br>**(54.2x)** | 1435 MB/s<br>(25.6x) |
+| **Small Struct** | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | **1318 MB/s**<br>**(25.5x)** | 1142 MB/s<br>(22.0x) |
+| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | 1302 MB/s<br>(20.0x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | 1435 MB/s<br>(25.6x) |
 
 ### Peak Physical Memory (lower is better)
 
-| Workload | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
-| :--- | :---: | :---: | :---: | :---: |
-| **Decode Large Array**<br>(`50k`, `5.68 MB`) | 25.59 MB | 13.05 MB<br>*(2.0x less)* | **6.95 MB**<br>*(3.7x less)* | **16.0 KB** |
-| **Decode Sparse Proj**<br>(`15k`, `7.61 MB`) | 20.91 MB | 2.34 MB<br>*(8.9x less)* | **1.55 MB**<br>*(13.5x less)* | **16.0 KB** |
-| **Encode Large Array**<br>(`50k` → `5.68 MB`) | 34.30 MB | 18.33 MB<br>*(1.9x less)* | **5.72 MB**<br>*(6.0x less)* | — |
+| Workload | Codable | yyjson (C → Struct) | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Decode Large Array**<br>(`50k`, `5.68 MB`) | 25.61 MB | 21.09 MB | 13.05 MB<br>*(2.0x less)* | **6.95 MB**<br>*(3.7x / 3.0x less)* | **16.0 KB** |
+| **Decode Sparse Proj**<br>(`15k`, `7.61 MB`) | 20.91 MB | 21.59 MB | 2.34 MB<br>*(8.9x less)* | **1.55 MB**<br>*(13.5x / 13.9x less)* | **16.0 KB** |
+| **Encode Large Array**<br>(`50k` → `5.68 MB`) | 34.30 MB | 21.05 MB | 18.33 MB<br>*(1.9x less)* | **5.72 MB**<br>*(6.0x / 3.7x less)* | — |
 
 See [Benchmarks & Memory Analysis](doc/benchmarks.md) for `yyjson 0.13.0` (C) head-to-head results, zero-copy (`ZC Array` / `Stream`), `[UInt8]` / `Span` encoding modes, retained heap & live block counts, array allocation strategies (`adaptive` vs `exactPrescan`), pretty-printed / out-of-order / `stringInterning` workloads, fairness caveats, and reproduction commands.
 

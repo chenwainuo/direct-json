@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准 Owned 负载下 **11x–55x 对比 `Codable`**、**3.7x–7.7x 对比 `swift-serialization`**，美化/乱序负载下 **2.3x–3.4x**，且在全部基准项上超越 Rust **`sonic-rs`**），刻意在二进制体积、编译速度与格式通用性上做出了取舍（详见[权衡与局限](#权衡与局限)）。
+**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准与美化/乱序 Owned 负载下均达到 **14x–53x 对比 `Codable`**、**4.8x–7.8x 对比 `swift-serialization`**，在全部 7 项解码与 4 项编码基准上超越 **C `yyjson 0.13.0`** → Swift Struct，并在全部基准项上超越 Rust **`sonic-rs`**），刻意在二进制体积、编译速度与格式通用性上做出了取舍（详见[权衡与局限](#权衡与局限)）。
 
 不同于先构造中间 AST 树或通过运行时 `CodingKey` 字典分发的传统做法，`@DirectJSON` 会在编译期为**每一个**标注的 `struct` 和 `enum` 单独生成量身定制的 UTF-8 解析与序列化代码。
 
@@ -68,28 +68,28 @@ let bytes = try encoder.encodeToBytes(profile)  // [UInt8]
 
 | 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 60 MB/s<br>(1.0x) | 347 MB/s<br>(5.8x) | **2036 MB/s**<br>**(34.1x)** | 633 MB/s<br>(10.6x) |
-| **Shared-Prefix**<br>(16 keys) | 78 MB/s<br>(1.0x) | 309 MB/s<br>(4.0x) | **2371 MB/s**<br>**(30.4x)** | 1005 MB/s<br>(12.9x) |
-| **Nested Feed** | 42 MB/s<br>(1.0x) | 208 MB/s<br>(5.0x) | **1100 MB/s**<br>**(26.1x)** | 551 MB/s<br>(13.1x) |
-| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 287 MB/s<br>(4.9x) | **1424 MB/s**<br>**(24.1x)** | 747 MB/s<br>(12.7x) |
-| **Sparse Projection**<br>(1.5k) | 123 MB/s<br>(1.0x) | 370 MB/s<br>(3.0x) | **1675 MB/s**<br>**(13.6x)** | 745 MB/s<br>(6.1x) |
+| **Small Struct** | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 633 MB/s<br>(10.4x) |
+| **Shared-Prefix**<br>(16 keys) | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | **2393 MB/s**<br>**(29.8x)** | 1005 MB/s<br>(12.6x) |
+| **Nested Feed** | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 MB/s**<br>**(31.4x)** | 551 MB/s<br>(12.8x) |
+| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 MB/s**<br>**(24.8x)** | 747 MB/s<br>(12.7x) |
+| **Sparse Projection**<br>(1.5k) | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 MB/s**<br>**(14.3x)** | 745 MB/s<br>(6.0x) |
 
 ### 编码吞吐（越高越好）
 
 | 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (Rust, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 51 MB/s<br>(1.0x) | 227 MB/s<br>(4.5x) | **1252 MB/s**<br>**(24.5x)** | 1142 MB/s<br>(22.4x) |
-| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 314 MB/s<br>(4.8x) | **2187 MB/s**<br>**(33.6x)** | 1302 MB/s<br>(20.0x) |
-| **Nested Feed** | 42 MB/s<br>(1.0x) | 332 MB/s<br>(7.9x) | **2279 MB/s**<br>**(54.3x)** | 1160 MB/s<br>(27.6x) |
-| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 447 MB/s<br>(8.0x) | **3037 MB/s**<br>**(54.2x)** | 1435 MB/s<br>(25.6x) |
+| **Small Struct** | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | **1318 MB/s**<br>**(25.5x)** | 1142 MB/s<br>(22.0x) |
+| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | 1302 MB/s<br>(20.0x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | 1435 MB/s<br>(25.6x) |
 
 ### 峰值物理内存占用（越低越好）
 
-| 测试负载 | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
-| :--- | :---: | :---: | :---: | :---: |
-| **解码大数组**<br>（`50k` 项，`5.68 MB`） | 25.59 MB | 13.05 MB<br>*(省 2.0x)* | **6.95 MB**<br>*(省 3.7x)* | **16.0 KB** |
-| **解码稀疏投影**<br>（`15k` 项，`7.61 MB`） | 20.91 MB | 2.34 MB<br>*(省 8.9x)* | **1.55 MB**<br>*(省 13.5x)* | **16.0 KB** |
-| **编码大数组**<br>（`50k` 项 → `5.68 MB`） | 34.30 MB | 18.33 MB<br>*(省 1.9x)* | **5.72 MB**<br>*(省 6.0x)* | — |
+| 测试负载 | Codable | yyjson (C → Struct) | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **解码大数组**<br>（`50k` 项，`5.68 MB`） | 25.61 MB | 21.09 MB | 13.05 MB<br>*(省 2.0x)* | **6.95 MB**<br>*(省 3.7x / 3.0x)* | **16.0 KB** |
+| **解码稀疏投影**<br>（`15k` 项，`7.61 MB`） | 20.91 MB | 21.59 MB | 2.34 MB<br>*(省 8.9x)* | **1.55 MB**<br>*(省 13.5x / 13.9x)* | **16.0 KB** |
+| **编码大数组**<br>（`50k` 项 → `5.68 MB`） | 34.30 MB | 21.05 MB | 18.33 MB<br>*(省 1.9x)* | **5.72 MB**<br>*(省 6.0x / 3.7x)* | — |
 
 与 `yyjson 0.13.0` (C) 同机实测对比、零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见 [性能基准与内存分析](doc/benchmarks.md)（英文）。
 

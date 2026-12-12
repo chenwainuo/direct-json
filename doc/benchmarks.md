@@ -9,6 +9,7 @@ Measured on the same **Apple Silicon (`arm64-apple-darwin`)** machine against id
 - **Rust baseline**: `sonic-rs 0.5.12` (`serde` + NEON), compiled in release mode with `-C target-cpu=native`
 - **C baseline**: [`yyjson 0.13.0`](https://github.com/ibireme/yyjson) integrated directly into `Benchmarks/SwiftBench` via SwiftPM (`yyjson_read` / `yyjson_write` pure DOM, plus idiomatic `yyjson_obj_iter_getn` + Swift 6.4 `UTF8Span` owned struct mapping and `yyjson_mut_doc` struct encoding)
 - **Swift baselines**: `Codable` (`JSONDecoder` / `JSONEncoder`) and [`swift-serialization`](https://github.com/swiftlang/swift-serialization) (`main`)
+- **Benchmark harnesses**: `Benchmarks/SwiftBench` provides both a [`ordo-one/benchmark`](https://github.com/ordo-one/benchmark) suite (`DirectJSONBenchmarks`, with HDR percentile histograms, `malloc`/ARC counters, baseline comparison, and `--allocation-stacks`) and a throughput/memory CLI (`DirectJSONBenchmark`) sharing `BenchFixtures`
 
 All multipliers in the throughput tables below are relative to **`Codable` (`1.0x`)** unless otherwise noted.
 
@@ -18,13 +19,13 @@ All multipliers in the throughput tables below are relative to **`Codable` (`1.0
 
 | Benchmark | Size | Codable (`1.0x`) | swift-serialization | **DirectJSON (Owned / ZC Array / Stream)** | sonic-rs (Rust, Owned / ZC) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.21 KB | 60 MB/s<br>(1.0x) | 347 MB/s<br>(5.8x) | **2036 MB/s**<br>**(34.1x)** | 633 MB/s<br>(10.6x) |
-| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 78 MB/s<br>(1.0x) | 309 MB/s<br>(4.0x) | **2371 MB/s**<br>**(30.4x)** | 1005 MB/s<br>(12.9x) |
-| **Nested Feed** | 13.78 KB | 42 MB/s<br>(1.0x) | 208 MB/s<br>(5.0x) | **1100 / 1694 MB/s**<br>**(26.1x / 40.3x)** | 551 / 640 MB/s<br>(13.1x / 15.2x) |
-| **Large Array**<br>(5k items) | 572 KB | 59 MB/s<br>(1.0x) | 287 MB/s<br>(4.9x) | **1424 / 3734 / 3578 MB/s**<br>**(24.1x / 63.3x / 60.6x)** | 747 / 929 MB/s<br>(12.7x / 15.7x) |
-| **Sparse Projection**<br>(1.5k) | 775 KB | 123 MB/s<br>(1.0x) | 370 MB/s<br>(3.0x) | **1675 / 1849 / 2022\* MB/s**<br>**(13.6x / 15.0x / 16.4x)** | 745 / 783 MB/s<br>(6.1x / 6.4x) |
+| **Small Struct** | 0.21 KB | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 633 MB/s<br>(10.4x) |
+| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | **2393 MB/s**<br>**(29.8x)** | 1005 MB/s<br>(12.6x) |
+| **Nested Feed** | 13.78 KB | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 / 1760 MB/s**<br>**(31.4x / 40.9x)** | 551 / 640 MB/s<br>(12.8x / 14.9x) |
+| **Large Array**<br>(5k items) | 572 KB | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 / 3730 / 3751 MB/s**<br>**(24.8x / 63.2x / 63.6x)** | 747 / 929 MB/s<br>(12.7x / 15.7x) |
+| **Sparse Projection**<br>(1.5k) | 775 KB | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 / 1977 / 2177\* MB/s**<br>**(14.3x / 15.9x / 17.6x)** | 745 / 783 MB/s<br>(6.0x / 6.3x) |
 
-*\*`2022 MB/s` uses `fastSkipUnknownValues: true` (64-byte NEON bitmask skip) vs `1847 MB/s` strict skip (`1.09x`).*
+*\*`2177 MB/s` uses `fastSkipUnknownValues: true` (64-byte NEON bitmask skip) vs `1986 MB/s` strict skip (`1.10x`).*
 
 ---
 
@@ -32,10 +33,10 @@ All multipliers in the throughput tables below are relative to **`Codable` (`1.0
 
 | Benchmark | Size | Codable (`1.0x`) | swift-serialization | **DirectJSON (`encode -> Data`)** | **DirectJSON (`encodeToBytes`)** | **DirectJSON (`withEncodedSpan`)** | sonic-rs (Rust, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.16 KB | 52 MB/s<br>(1.0x) | 224 MB/s<br>(4.3x) | **1242 MB/s**<br>**(23.9x)** | **1415 MB/s**<br>**(27.2x)** | **4092 MB/s**<br>**(78.7x)** | 1142 MB/s<br>(22.0x) |
-| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 65 MB/s<br>(1.0x) | 309 MB/s<br>(4.8x) | **2189 MB/s**<br>**(33.7x)** | **2449 MB/s**<br>**(37.7x)** | **5486 MB/s**<br>**(84.4x)** | 1302 MB/s<br>(20.0x) |
-| **Nested Feed** | 13.78 KB | 42 MB/s<br>(1.0x) | 328 MB/s<br>(7.8x) | **2304 MB/s**<br>**(54.9x)** | **2313 MB/s**<br>**(55.1x)** | **2436 MB/s**<br>**(58.0x)** | 1160 MB/s<br>(27.6x) |
-| **Large Array**<br>(5k items) | 572 KB | 57 MB/s<br>(1.0x) | 442 MB/s<br>(7.8x) | **3085 MB/s**<br>**(54.1x)** | **3237 MB/s**<br>**(56.8x)** | **3025 MB/s**<br>**(53.1x)** | 1435 MB/s<br>(25.2x) |
+| **Small Struct** | 0.16 KB | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | **1318 MB/s**<br>**(25.5x)** | **1444 MB/s**<br>**(27.8x)** | **4620 MB/s**<br>**(88.8x)** | 1142 MB/s<br>(22.0x) |
+| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | **2524 MB/s**<br>**(38.8x)** | **5567 MB/s**<br>**(85.6x)** | 1302 MB/s<br>(20.0x) |
+| **Nested Feed** | 13.78 KB | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | **2407 MB/s**<br>**(57.3x)** | **2516 MB/s**<br>**(59.9x)** | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 572 KB | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | **3184 MB/s**<br>**(56.9x)** | **2954 MB/s**<br>**(52.8x)** | 1435 MB/s<br>(25.6x) |
 
 ---
 
@@ -47,27 +48,28 @@ Measured in the same `DirectJSONBenchmark` Release binary linking [`yyjson 0.13.
 
 | Benchmark | Size | yyjson (C)<br>Pure DOM (`yyjson_read`) | yyjson (C)<br>→ Swift Owned Struct | **DirectJSON**<br>**Owned** | **DirectJSON**<br>**ZC View / Stream** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.21 KB | 1352 MB/s | 987 MB/s | **2153 MB/s**<br>*(2.18x vs yySwift / 1.59x vs DOM)* | — |
-| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 2277 MB/s | 1506 MB/s | **2376 MB/s**<br>*(1.58x vs yySwift / 1.04x vs DOM)* | — |
-| **Nested Feed** | 13.78 KB | 1676 MB/s | 1006 MB/s | **1111 MB/s**<br>*(1.10x vs yySwift)* | **1694 MB/s**<br>*(1.01x vs DOM)* |
-| **Large Array**<br>(5k items) | 572 KB | 2254 MB/s | 1019 MB/s | **1430 MB/s**<br>*(1.40x vs yySwift)* | **3734 MB/s**<br>*(1.66x vs DOM)* |
-| **Sparse Projection**<br>(1.5k) | 775 KB | 1959 MB/s | 1656 MB/s | **1675 MB/s**<br>*(1.01x vs yySwift)* | **1849 / 2022\* MB/s**<br>*(1.03x\* vs DOM)* |
-| **Pretty Feed**<br>(`"key" : `) | 24.15 KB | **2570 MB/s** | **1459 MB/s** | 947 MB/s<br>*(0.65x vs yySwift)* | — |
-| **Out-of-Order Feed** | 13.78 KB | 1583 MB/s | 713 MB/s | **737 MB/s**<br>*(1.03x vs yySwift)* | — |
+| **Small Struct** | 0.21 KB | 1368 MB/s | 1007 MB/s | **2344 MB/s**<br>*(2.33x vs yySwift / 1.71x vs DOM)* | — |
+| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 2327 MB/s | 1521 MB/s | **2390 MB/s**<br>*(1.57x vs yySwift / 1.03x vs DOM)* | — |
+| **Nested Feed** | 13.78 KB | 1696 MB/s | 1017 MB/s | **1355 MB/s**<br>*(1.33x vs yySwift)* | **1760 MB/s**<br>*(1.04x vs DOM)* |
+| **Large Array**<br>(5k items) | 572 KB | 2279 MB/s | 1033 MB/s | **1459 MB/s**<br>*(1.41x vs yySwift)* | **3751 MB/s**<br>*(1.65x vs DOM)* |
+| **Sparse Projection**<br>(1.5k) | 775 KB | 1953 MB/s | 1667 MB/s | **1778 MB/s**<br>*(1.07x vs yySwift)* | **1994 / 2177\* MB/s**<br>*(1.02x / 1.11x\* vs DOM)* |
+| **Pretty Feed**<br>(`"key" : `) | 24.15 KB | **2517 MB/s** | 1419 MB/s | **1697 MB/s**<br>*(1.20x vs yySwift)* | — |
+| **Out-of-Order Feed** | 13.78 KB | **1677 MB/s** | 748 MB/s | **1058 MB/s**<br>*(1.41x vs yySwift)* | — |
 
 ### Encode: `yyjson 0.13.0` (C) vs DirectJSON
 
 | Benchmark | Size | yyjson (C)<br>Pure DOM (`yyjson_write`) | yyjson (C)<br>Swift Struct → `mut_doc` → `Data` | **DirectJSON**<br>**(`encode -> Data`)** | **DirectJSON**<br>**(`withEncodedSpan`)** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.16 KB | 2114 MB/s | 489 MB/s | **1233 MB/s**<br>*(2.52x vs yyStruct)* | **4147 MB/s**<br>*(1.96x vs DOM Write)* |
-| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 2543 MB/s | 950 MB/s | **2197 MB/s**<br>*(2.31x vs yyStruct)* | **5469 MB/s**<br>*(2.15x vs DOM Write)* |
-| **Nested Feed** | 13.78 KB | 2201 MB/s | 1240 MB/s | **2319 MB/s**<br>*(1.87x vs yyStruct / 1.05x vs DOM)* | **2433 MB/s**<br>*(1.11x vs DOM Write)* |
-| **Large Array**<br>(5k items) | 572 KB | **3140 MB/s** | 1593 MB/s | **2972 MB/s**<br>*(1.87x vs yyStruct)* | **3065 MB/s** |
+| **Small Struct** | 0.16 KB | 2186 MB/s | 500 MB/s | **1325 MB/s**<br>*(2.65x vs yyStruct)* | **4617 MB/s**<br>*(2.11x vs DOM Write)* |
+| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 2585 MB/s | 957 MB/s | **2244 MB/s**<br>*(2.35x vs yyStruct)* | **5589 MB/s**<br>*(2.16x vs DOM Write)* |
+| **Nested Feed** | 13.78 KB | 2230 MB/s | 1203 MB/s | **2392 MB/s**<br>*(1.99x vs yyStruct / 1.07x vs DOM)* | **2511 MB/s**<br>*(1.13x vs DOM Write)* |
+| **Large Array**<br>(5k items) | 572 KB | **3180 MB/s** | 1616 MB/s | **2945 MB/s**<br>*(1.82x vs yyStruct)* | **2901 MB/s** |
 
 > **Key architectural takeaways vs `yyjson`:**
-> - **Schema-direct beats two-pass DOM-to-struct**: Across all 6 compact decode workloads (including `Sparse Projection` and `Out-of-Order Feed`) and all 4 struct encode workloads, `DirectJSON` outperforms `yyjson` → Swift Struct by **1.01x–2.18x** on decode and **1.87x–2.52x** on encode—eliminating intermediate DOM construction, peak DOM memory, and manual C-bridging boilerplate.
-> - **Zero-copy views surpass pure C DOM parsing**: `@DirectJSONView` hits **3734 MB/s** on `Large Array` (`1.66x` faster than `yyjson_read` DOM construction alone) and **1694 MB/s** on `Nested Feed`, while `fastSkip` reaches **2022 MB/s** on `Sparse Projection`.
-> - **Where `yyjson` wins**: Pure schema-less dynamic tree parsing (`yyjson_read` DOM vs Swift `JSONValue`) and Foundation's `JSONEncoder(.prettyPrinted)` output (`Pretty Feed`, which without `.sortedKeys` combines random per-object key shuffling, `"key" : ` spaces before colons, and 6–10 space nested indentation). On canonical 2-space pretty JSON (`jq`/`yyjson` style), `DirectJSON` stays on the speculative fast path and reaches ~1387 MB/s on `Pretty Feed` and ~1617 MB/s on `Pretty Large Array 5k`.
+> - **Schema-direct beats two-pass DOM-to-struct across all workloads**: Across all 7 decode workloads (including `Sparse Projection`, `Pretty Feed`, and `Out-of-Order Feed`) and all 4 struct encode workloads, `DirectJSON` outperforms `yyjson` → Swift Struct by **1.07x–2.33x** on decode and **1.82x–2.65x** on encode—eliminating intermediate DOM construction, peak DOM memory, and manual C-bridging boilerplate.
+> - **Direct-from-`cur` unordered & pretty dispatch**: On `Pretty Feed` (Foundation `.prettyPrinted` with random key order, `"key" : ` spaces around colons, and 2–10 space nested indentation) and `Out-of-Order Feed`, direct-from-`cur` max-entropy byte-trie dispatch, parallel 16B indentation skipping, zero-argument `_directJSONUnordered`, nil-guarded ARC assignments, and inlined loop-free `parseDouble()` push `DirectJSON` to **1697 MB/s** (**1.20x** vs `yyjson` → Swift Struct) and **1058 MB/s** (**1.41x** vs `yyjson` → Swift Struct).
+> - **Zero-copy views surpass pure C DOM parsing**: `@DirectJSONView` hits **3751 MB/s** on `Large Array` (`1.65x` faster than `yyjson_read` DOM construction alone), **1760 MB/s** on `Nested Feed` (`1.04x` vs DOM), and **1994 MB/s** strict / **2177 MB/s** `fastSkip` on `Sparse Projection` (`1.02x` / `1.11x` vs DOM).
+> - **Where `yyjson` wins**: Pure schema-less dynamic tree parsing (`yyjson_read` DOM vs Swift `JSONValue`) where no typed Swift struct materialization is needed.
 
 ---
 
@@ -75,37 +77,39 @@ Measured in the same `DirectJSONBenchmark` Release binary linking [`yyjson 0.13.
 
 | Benchmark | Size | Baseline / Mode | **DirectJSON** | Notes |
 | :--- | :---: | :--- | :---: | :--- |
-| **Pretty Feed** | 24.15 KB | Codable `74 MB/s (1.0x)`<br>swift-serialization `366 MB/s (4.9x)` | **941 MB/s**<br>**(12.7x)** | Foundation `.prettyPrinted` (random key order + `"key" : ` + 2-space indent) |
-| **Out-of-Order Feed** | 13.78 KB | Codable `42 MB/s (1.0x)`<br>swift-serialization `208 MB/s (5.0x)` | **748 MB/s**<br>**(17.7x)** | Single-exit Radix Trie `switch` + inlined `readKeySliceAndColon` & `expectCommaOrObjectEnd` |
-| **Repeated-String Logs**<br>(5k) | 810.5 KB | `stringInterning: false` = `1006 MB/s` | **2532 MB/s**<br>*(`2.52x`)* | `stringInterning: true` on `>= 16 B` strings via `utf8Span` |
-| **Sparse Stream Skip**<br>(1.5k) | 775.0 KB | Strict Skip = `1847 MB/s` | **2022 MB/s**<br>*(`1.09x`)* | `fastSkipUnknownValues: true` (64-byte NEON) |
+| **Pretty Feed** | 24.15 KB | Codable `74 MB/s (1.0x)`<br>swift-serialization `351 MB/s (4.7x)`<br>yyjson → Swift `1419 MB/s (19.2x)` | **1697 MB/s**<br>**(22.8x)** | Foundation `.prettyPrinted` (random key order + `"key" : ` + 2–10 space indent) |
+| **Out-of-Order Feed** | 13.78 KB | Codable `43 MB/s (1.0x)`<br>swift-serialization `214 MB/s (5.0x)`<br>yyjson → Swift `748 MB/s (17.4x)` | **1072 MB/s**<br>**(24.6x)** | Zero-arg `_directJSONUnordered` + direct-from-`cur` byte trie + fused comma/indent stepping |
+| **Repeated-String Logs**<br>(5k) | 810.5 KB | `stringInterning: false` = `1018 MB/s` | **2503 MB/s**<br>*(`2.46x`)* | `stringInterning: true` on `>= 16 B` strings via `utf8Span` |
+| **Sparse Stream Skip**<br>(1.5k) | 775.0 KB | Strict Skip = `1986 MB/s` | **2177 MB/s**<br>*(`1.10x`)* | `fastSkipUnknownValues: true` (64-byte NEON + register-resident unknown-field skipper) |
 
 ---
 
-## Memory Footprint Comparison (`Codable` vs `swift-serialization` vs `DirectJSON`)
+## Memory Footprint Comparison (`Codable` vs `swift-serialization` vs `yyjson` vs `DirectJSON`)
 
-Measured via Darwin `TASK_VM_INFO` (`ledger_phys_footprint_peak` / `phys_footprint`) and `malloc_zone_statistics` inside isolated Release child processes (median of 3 runs per engine, keeping decoded/encoded outputs alive during measurement). Multi-megabyte contiguous `Data` / array backing buffers use VM large allocations captured directly in `Peak Phys Delta` and `Retained Phys`.
+Measured via Darwin `TASK_VM_INFO` (`ledger_phys_footprint_peak` / `phys_footprint`) and `malloc_zone_statistics` inside isolated Release child processes (median of 3 runs per engine, keeping decoded/encoded outputs alive during measurement). Multi-megabyte contiguous `Data` / array backing buffers use VM large allocations captured directly in `Peak Phys Delta` and `Retained Phys`. Note that for `yyjson`, freeing the intermediate `yyjson_doc` / `yyjson_mut_doc` immediately drops `Retained Malloc` back to the Swift output size, while Darwin's `libmalloc` retains freed arena pages in `Retained Phys` until OS memory pressure; `Peak Phys Delta` captures the true simultaneous DOM + Swift struct peak.
 
 ### Decode Memory: Large Array (`50k` items, `5.68 MB` JSON)
 
 | Engine | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
 | :--- | :---: | :---: | :---: | :---: |
-| **Codable**<br>(`JSONDecoder`) | 25.59 MB | 25.59 MB | 9.85 MB | 50,588 |
-| **swift-serialization** | 13.05 MB | 13.05 MB | 9.82 MB | 50,043 |
-| **DirectJSON**<br>(Owned, `adaptive`) | **6.95 MB**<br>*(3.7x less)* | 6.95 MB | 7.51 MB | 50,043 |
-| **DirectJSON**<br>(Owned, `exactPrescan`) | **6.95 MB**<br>*(3.7x less)* | 6.95 MB | **6.88 MB** | 50,043 |
-| **DirectJSON**<br>(ZC View, `withDecoded`) | **3.09 MB**<br>*(8.3x less)* | 3.09 MB | 3.69 MB | **3** |
+| **Codable**<br>(`JSONDecoder`) | 25.61 MB | 25.61 MB | 9.86 MB | 50,925 |
+| **yyjson**<br>(`C -> Swift Struct`) | 21.09 MB | 21.09 MB | **6.88 MB** | 50,040 |
+| **swift-serialization** | 13.05 MB | 13.05 MB | 9.82 MB | 50,040 |
+| **DirectJSON**<br>(Owned, `adaptive`) | **6.95 MB**<br>*(3.7x vs Codable / 3.0x vs yyjson)* | 6.95 MB | 7.51 MB | 50,040 |
+| **DirectJSON**<br>(Owned, `exactPrescan`) | **6.95 MB**<br>*(3.7x vs Codable / 3.0x vs yyjson)* | 6.95 MB | **6.88 MB** | 50,040 |
+| **DirectJSON**<br>(ZC View, `withDecoded`) | **3.09 MB**<br>*(8.3x vs Codable / 6.8x vs yyjson)* | 3.09 MB | 3.69 MB | **3** |
 | **DirectJSON**<br>(Stream, `forEachElement`) | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
 
 ### Decode Memory: Sparse Projection (`15k` items, `7.61 MB` JSON)
 
 | Engine | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
 | :--- | :---: | :---: | :---: | :---: |
-| **Codable**<br>(`JSONDecoder`) | 20.91 MB | 20.91 MB | 1.68 MB | 15,342 |
+| **yyjson**<br>(`C -> Swift Struct`) | 21.59 MB | 21.59 MB | **1.49 MB** | 15,001 |
+| **Codable**<br>(`JSONDecoder`) | 20.91 MB | 20.91 MB | 1.67 MB | 15,001 |
 | **swift-serialization** | 2.34 MB | 2.34 MB | 1.67 MB | 15,001 |
-| **DirectJSON**<br>(Owned, `adaptive`) | **1.55 MB**<br>*(13.5x less)* | 1.55 MB | 1.57 MB | 15,001 |
-| **DirectJSON**<br>(Owned, `exactPrescan`) | **1.55 MB**<br>*(13.5x less)* | 1.55 MB | **1.49 MB** | 15,001 |
-| **DirectJSON**<br>(ZC View, `withDecoded`) | **624.0 KB**<br>*(34.3x less)* | 624.0 KB | 672.2 KB | **3** |
+| **DirectJSON**<br>(Owned, `adaptive`) | **1.55 MB**<br>*(13.5x vs Codable / 13.9x vs yyjson)* | 1.55 MB | 1.57 MB | 15,001 |
+| **DirectJSON**<br>(Owned, `exactPrescan`) | **1.55 MB**<br>*(13.5x vs Codable / 13.9x vs yyjson)* | 1.55 MB | **1.49 MB** | 15,001 |
+| **DirectJSON**<br>(ZC View, `withDecoded`) | **624.0 KB**<br>*(34.3x vs Codable / 35.4x vs yyjson)* | 624.0 KB | 672.2 KB | **3** |
 | **DirectJSON**<br>(Stream, `forEachElement`) | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
 
 ### Encode Memory: Large Array (`50k` items → `5.68 MB` JSON)
@@ -113,8 +117,9 @@ Measured via Darwin `TASK_VM_INFO` (`ledger_phys_footprint_peak` / `phys_footpri
 | Engine | Peak Phys Delta | Retained Phys |
 | :--- | :---: | :---: |
 | **Codable**<br>(`JSONEncoder`) | 34.30 MB | 17.64 MB |
+| **yyjson**<br>(`Struct -> mut_doc -> Data`) | 21.05 MB | 21.05 MB |
 | **swift-serialization** | 18.33 MB | 18.33 MB |
-| **DirectJSON**<br>(`encode -> Data`) | **5.72 MB**<br>*(6.0x less)* | **5.72 MB** |
+| **DirectJSON**<br>(`encode -> Data`) | **5.72 MB**<br>*(6.0x vs Codable / 3.7x vs yyjson)* | **5.72 MB** |
 
 ---
 
@@ -124,14 +129,14 @@ The table below reports decode throughput (`MB/s`), allocated backing buffer mem
 
 | Workload | JSON Size | Min Buf | `adaptive` (1st-elem sample) | `exactPrescan` (64B SIMD prescan) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Large Array 5k**<br>(Owned) | 572.1 KB | 312.5 KB | **1428 MB/s** · 383.9 KB<br>(`6143/5000`) | 1095 MB/s · **319.9 KB**<br>(`5119/5000`) |
-| **Large Array 5k**<br>(ZeroCopy) | 572.1 KB | 312.5 KB | **3751 MB/s** · 371.1 KB<br>(`5937/5000`) | 2081 MB/s · **312.5 KB**<br>(`5000/5000`) |
-| **Sparse Proj 1.5k**<br>(Owned) | 775.0 KB | 58.6 KB | **1676 MB/s** · 80.0 KB<br>(`2047/1500`) | 1249 MB/s · **63.9 KB**<br>(`1637/1500`) |
-| **Sparse Proj 1.5k**<br>(ZeroCopy) | 775.0 KB | 58.6 KB | **1849 MB/s** · 66.8 KB<br>(`1710/1500`) | 1337 MB/s · **58.6 KB**<br>(`1500/1500`) |
-| **Nested Feed** | 13.8 KB | 2.0 KB | **1109 MB/s** · 3.0 KB<br>(`38/25`) | 920 MB/s · **2.0 KB**<br>(`25/25`) |
-| **Dense Ints**<br>(100k) | 575.1 KB | 781.2 KB | **1631 MB/s** · 1.03 MB<br>(`135164/100000`) | 1264 MB/s · **784.0 KB**<br>(`100348/100000`) |
-| **Skewed**<br>`[1, 1MB string]` | 976.6 KB | 32 B | 18527 MB/s · 1.02 MB<br>(`66558/2`) | 8966 MB/s · **32 B**<br>(`2/2`) |
-| **Skewed**<br>`[50KB, 5k items]` | 86.8 KB | 78.1 KB | **1884 MB/s** · 96.0 KB<br>(`6142/5001`) | 1480 MB/s · **80.0 KB**<br>(`5118/5001`) |
+| **Large Array 5k**<br>(Owned) | 572.1 KB | 312.5 KB | **1464 MB/s** · 383.9 KB<br>(`6143/5000`) | 1117 MB/s · **319.9 KB**<br>(`5119/5000`) |
+| **Large Array 5k**<br>(ZeroCopy) | 572.1 KB | 312.5 KB | **3710 MB/s** · 371.1 KB<br>(`5937/5000`) | 2046 MB/s · **312.5 KB**<br>(`5000/5000`) |
+| **Sparse Proj 1.5k**<br>(Owned) | 775.0 KB | 58.6 KB | **1774 MB/s** · 80.0 KB<br>(`2047/1500`) | 1306 MB/s · **63.9 KB**<br>(`1637/1500`) |
+| **Sparse Proj 1.5k**<br>(ZeroCopy) | 775.0 KB | 58.6 KB | **1980 MB/s** · 66.8 KB<br>(`1710/1500`) | 1414 MB/s · **58.6 KB**<br>(`1500/1500`) |
+| **Nested Feed** | 13.8 KB | 2.0 KB | **1365 MB/s** · 2.4 KB<br>(`31/25`) | 1075 MB/s · **2.0 KB**<br>(`25/25`) |
+| **Dense Ints**<br>(100k) | 575.1 KB | 781.2 KB | **1608 MB/s** · 1.03 MB<br>(`135164/100000`) | 1328 MB/s · **784.0 KB**<br>(`100348/100000`) |
+| **Skewed**<br>`[1, 1MB string]` | 976.6 KB | 32 B | 18718 MB/s · 1.02 MB<br>(`66558/2`) | 9157 MB/s · **32 B**<br>(`2/2`) |
+| **Skewed**<br>`[50KB, 5k items]` | 86.8 KB | 78.1 KB | **1634 MB/s** · 96.0 KB<br>(`6142/5001`) | 1370 MB/s · **80.0 KB**<br>(`5118/5001`) |
 
 > **Why `exactPrescan` uses near-optimal memory:**
 > - **Single exact allocation, zero reallocations**: `exactPrescan` determines the exact element count via a 64-byte NEON bracket/comma pass before creating `Array(capacity:)` or arena-backed `JSONViewArray`, reserving only the minimum buffer in one shot—completely avoiding `2x` geometric growth spikes and wasted tail capacity (`784.0 KB` vs `1.03 MB` on `Dense Ints`, `58.6 KB` exact on `Sparse Proj ZC`, `312.5 KB` exact on `Large Array 5k ZC`, and **`32 B`** vs `1.02 MB` on the skewed 2-element array).
@@ -156,7 +161,12 @@ The table below reports decode throughput (`MB/s`), allocated backing buffer mem
 # Run the Swift Testing suite
 swift test
 
-# Run the Release Swift benchmark
+# Run the ordo-one/benchmark suite (HDR histograms, malloc/ARC counters, baseline compare)
+swift package --package-path Benchmarks/SwiftBench benchmark
+swift package --package-path Benchmarks/SwiftBench benchmark --filter ".*PrettyFeed.*"
+swift package --package-path Benchmarks/SwiftBench benchmark --allocation-stacks --filter ".*PrettyFeed/DirectJSON.*"
+
+# Run the Release throughput summary tables (Codable, swift-serialization, DirectJSON, yyjson)
 swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark
 
 # Run the isolated-subprocess memory footprint benchmark
