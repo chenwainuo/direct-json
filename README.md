@@ -65,32 +65,32 @@ See the [Usage Guide](doc/guide.md) for key strategies, aliases, `@DirectJSONVie
 
 Measured on Apple Silicon (`arm64-apple-darwin`) against `Codable` (`JSONDecoder` / `JSONEncoder`), [`swift-serialization`](https://github.com/swiftlang/swift-serialization), and Rust `sonic-rs 0.5.12` (`-C target-cpu=native`). All multipliers are relative to **`Codable` (`1.0x`)**:
 
-### Decoding Throughput (MB/s, higher is better)
+### Decoding Throughput (higher is better)
 
-| Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (`Rust ref`) |
+| Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 60 (1.0x) | 344 (5.7x) | **1827 (30.5x)** | 633 (10.6x) |
-| **Shared-Prefix (16 keys)** | 78 (1.0x) | 308 (3.9x) | **2356 (30.2x)** | 1005 (12.9x) |
-| **Medium Nested Feed** | 43 (1.0x) | 209 (4.9x) | **1020 (23.7x)** | 551 (12.8x) |
-| **Large Array (5k items)** | 58 (1.0x) | 288 (5.0x) | **1233 (21.3x)** | 747 (12.9x) |
-| **Sparse Projection (1.5k)** | 123 (1.0x) | 375 (3.0x) | **1392 (11.3x)** | 745 (6.1x) |
+| **Small Struct** | 60 MB/s<br>(1.0x) | 344 MB/s<br>(5.7x) | **1827 MB/s**<br>**(30.5x)** | 633 MB/s<br>(10.6x) |
+| **Shared-Prefix**<br>(16 keys) | 78 MB/s<br>(1.0x) | 308 MB/s<br>(3.9x) | **2356 MB/s**<br>**(30.2x)** | 1005 MB/s<br>(12.9x) |
+| **Nested Feed** | 43 MB/s<br>(1.0x) | 209 MB/s<br>(4.9x) | **1020 MB/s**<br>**(23.7x)** | 551 MB/s<br>(12.8x) |
+| **Large Array**<br>(5k items) | 58 MB/s<br>(1.0x) | 288 MB/s<br>(5.0x) | **1233 MB/s**<br>**(21.3x)** | 747 MB/s<br>(12.9x) |
+| **Sparse Projection**<br>(1.5k) | 123 MB/s<br>(1.0x) | 375 MB/s<br>(3.0x) | **1392 MB/s**<br>**(11.3x)** | 745 MB/s<br>(6.1x) |
 
-### Encoding Throughput (MB/s, higher is better)
+### Encoding Throughput (higher is better)
 
-| Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (`Rust ref`, `to_vec`) |
+| Benchmark | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (Rust, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 53 (1.0x) | 236 (4.5x) | **1214 (22.9x)** | 1142 (21.5x) |
-| **Shared-Prefix (16 keys)** | 63 (1.0x) | 316 (5.0x) | **2000 (31.7x)** | 1302 (20.7x) |
-| **Medium Nested Feed** | 42 (1.0x) | 331 (7.9x) | **2245 (53.5x)** | 1160 (27.6x) |
-| **Large Array (5k items)** | 55 (1.0x) | 438 (8.0x) | **3005 (54.6x)** | 1435 (26.1x) |
+| **Small Struct** | 53 MB/s<br>(1.0x) | 236 MB/s<br>(4.5x) | **1214 MB/s**<br>**(22.9x)** | 1142 MB/s<br>(21.5x) |
+| **Shared-Prefix**<br>(16 keys) | 63 MB/s<br>(1.0x) | 316 MB/s<br>(5.0x) | **2000 MB/s**<br>**(31.7x)** | 1302 MB/s<br>(20.7x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 331 MB/s<br>(7.9x) | **2245 MB/s**<br>**(53.5x)** | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 55 MB/s<br>(1.0x) | 438 MB/s<br>(8.0x) | **3005 MB/s**<br>**(54.6x)** | 1435 MB/s<br>(26.1x) |
 
 ### Peak Physical Memory (lower is better)
 
 | Workload | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Decode Large Array (`50k`, `5.68 MB`)** | 25.59 MB | 13.05 MB *(2.0x less)* | **6.95 MB** *(3.7x less)* | **16.0 KB** |
-| **Decode Sparse Proj (`15k`, `7.61 MB`)** | 20.91 MB | 2.34 MB *(8.9x less)* | **1.55 MB** *(13.5x less)* | **16.0 KB** |
-| **Encode Large Array (`50k` → `5.68 MB`)** | 34.30 MB | 18.33 MB *(1.9x less)* | **5.72 MB** *(6.0x less)* | — |
+| **Decode Large Array**<br>(`50k`, `5.68 MB`) | 25.59 MB | 13.05 MB<br>*(2.0x less)* | **6.95 MB**<br>*(3.7x less)* | **16.0 KB** |
+| **Decode Sparse Proj**<br>(`15k`, `7.61 MB`) | 20.91 MB | 2.34 MB<br>*(8.9x less)* | **1.55 MB**<br>*(13.5x less)* | **16.0 KB** |
+| **Encode Large Array**<br>(`50k` → `5.68 MB`) | 34.30 MB | 18.33 MB<br>*(1.9x less)* | **5.72 MB**<br>*(6.0x less)* | — |
 
 See [Benchmarks & Memory Analysis](doc/benchmarks.md) for zero-copy (`ZC Array` / `Stream`), `[UInt8]` / `Span` encoding modes, retained heap & live block counts, array allocation strategies (`adaptive` vs `exactPrescan`), pretty-printed / out-of-order / `stringInterning` workloads, fairness caveats, and reproduction commands.
 
@@ -107,7 +107,7 @@ DirectJSON deliberately sacrifices binary size, build speed, format generality, 
   - Supports `struct` and `enum` only (no `class` or inheritance).
   - Key, date, data, and unknown-key policies are fixed at compile time via macro attributes rather than runtime `Decoder`/`Encoder` flags.
   - `DirectJSONEncoder` emits compact JSON only—no `.prettyPrinted`, `.sortedKeys`, or non-conforming `NaN`/`Infinity` float formatting—and always encodes `nil` `Optional` properties as explicit JSON `null` rather than omitting the key.
-- **Compile-Time Non-Escaping Zero-Copy Views**: `JSONStringSlice`, `RawJSONSlice`, `JSONViewArray`, and `@DirectJSONView` structs use Swift 6.4 `~Escapable` lifetime dependencies backed by a zero-byte `_DirectJSONLifetimeWitness` (`MemoryLayout.stride == 16` for slices, zero runtime overhead). Targets declaring custom `@DirectJSONView` `: ~Escapable` models enable `.enableExperimentalFeature("Lifetimes")`.
+  - Zero-copy views (`JSONStringSlice`, `RawJSONSlice`, `JSONViewArray`, and `@DirectJSONView` structs) use Swift 6.4 `~Escapable` lifetime dependencies backed by a zero-byte `_DirectJSONLifetimeWitness` (`MemoryLayout.stride == 16` for slices, zero runtime overhead). Targets declaring custom `@DirectJSONView` `: ~Escapable` models enable `.enableExperimentalFeature("Lifetimes")`.
   - Bridging existing third-party `Codable` types requires `JSONCodable<T>`, which falls back through `Codable`.
 - **Strict Toolchain & OS Floor**: Requires **Swift 6.4+** and **`macOS 27+` / `iOS 27+`** (for `Span`, `RawSpan`, `OutputSpan`, `UTF8Span`, `InlineArray`, and typed throws), whereas `Codable` targets all Apple OS versions and Linux.
 - **Fairness vs `sonic-rs` & Key-Order Sensitivity**: Peak decode speed relies on JSON key order matching Swift property order; out-of-order payloads continue without rewinding via the `_directJSONResume` Radix Trie state machine. Furthermore, `sonic-rs` supports x86-64 AVX2/AVX-512, mutable lazy DOM editing, and the mature `serde` ecosystem, whereas DirectJSON focuses on Apple Silicon ARM64 NEON.

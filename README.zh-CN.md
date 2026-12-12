@@ -64,32 +64,32 @@ let bytes = try encoder.encodeToBytes(profile)  // [UInt8]
 
 以下数据均在 Apple Silicon（`arm64-apple-darwin`）实测，对比 `Codable`（`JSONDecoder` / `JSONEncoder`）、[`swift-serialization`](https://github.com/swiftlang/swift-serialization) 与 Rust `sonic-rs 0.5.12`（`-C target-cpu=native`）。表中所有倍率均以 **`Codable`（`1.0x`）** 为基准：
 
-### 解码吞吐（MB/s，越高越好）
+### 解码吞吐（越高越好）
 
-| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (`Rust 参考`) |
+| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 60 (1.0x) | 344 (5.7x) | **1827 (30.5x)** | 633 (10.6x) |
-| **Shared-Prefix (16 keys)** | 78 (1.0x) | 308 (3.9x) | **2356 (30.2x)** | 1005 (12.9x) |
-| **Medium Nested Feed** | 43 (1.0x) | 209 (4.9x) | **1020 (23.7x)** | 551 (12.8x) |
-| **Large Array (5k items)** | 58 (1.0x) | 288 (5.0x) | **1233 (21.3x)** | 747 (12.9x) |
-| **Sparse Projection (1.5k)** | 123 (1.0x) | 375 (3.0x) | **1392 (11.3x)** | 745 (6.1x) |
+| **Small Struct** | 60 MB/s<br>(1.0x) | 344 MB/s<br>(5.7x) | **1827 MB/s**<br>**(30.5x)** | 633 MB/s<br>(10.6x) |
+| **Shared-Prefix**<br>(16 keys) | 78 MB/s<br>(1.0x) | 308 MB/s<br>(3.9x) | **2356 MB/s**<br>**(30.2x)** | 1005 MB/s<br>(12.9x) |
+| **Nested Feed** | 43 MB/s<br>(1.0x) | 209 MB/s<br>(4.9x) | **1020 MB/s**<br>**(23.7x)** | 551 MB/s<br>(12.8x) |
+| **Large Array**<br>(5k items) | 58 MB/s<br>(1.0x) | 288 MB/s<br>(5.0x) | **1233 MB/s**<br>**(21.3x)** | 747 MB/s<br>(12.9x) |
+| **Sparse Projection**<br>(1.5k) | 123 MB/s<br>(1.0x) | 375 MB/s<br>(3.0x) | **1392 MB/s**<br>**(11.3x)** | 745 MB/s<br>(6.1x) |
 
-### 编码吞吐（MB/s，越高越好）
+### 编码吞吐（越高越好）
 
-| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (`Rust 参考`, `to_vec`) |
+| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (Rust, `to_vec`) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 53 (1.0x) | 236 (4.5x) | **1214 (22.9x)** | 1142 (21.5x) |
-| **Shared-Prefix (16 keys)** | 63 (1.0x) | 316 (5.0x) | **2000 (31.7x)** | 1302 (20.7x) |
-| **Medium Nested Feed** | 42 (1.0x) | 331 (7.9x) | **2245 (53.5x)** | 1160 (27.6x) |
-| **Large Array (5k items)** | 55 (1.0x) | 438 (8.0x) | **3005 (54.6x)** | 1435 (26.1x) |
+| **Small Struct** | 53 MB/s<br>(1.0x) | 236 MB/s<br>(4.5x) | **1214 MB/s**<br>**(22.9x)** | 1142 MB/s<br>(21.5x) |
+| **Shared-Prefix**<br>(16 keys) | 63 MB/s<br>(1.0x) | 316 MB/s<br>(5.0x) | **2000 MB/s**<br>**(31.7x)** | 1302 MB/s<br>(20.7x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 331 MB/s<br>(7.9x) | **2245 MB/s**<br>**(53.5x)** | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 55 MB/s<br>(1.0x) | 438 MB/s<br>(8.0x) | **3005 MB/s**<br>**(54.6x)** | 1435 MB/s<br>(26.1x) |
 
 ### 峰值物理内存占用（越低越好）
 
 | 测试负载 | Codable | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **解码大数组（`50k` 项，`5.68 MB`）** | 25.59 MB | 13.05 MB *(省 2.0x)* | **6.95 MB** *(省 3.7x)* | **16.0 KB** |
-| **解码稀疏投影（`15k` 项，`7.61 MB`）** | 20.91 MB | 2.34 MB *(省 8.9x)* | **1.55 MB** *(省 13.5x)* | **16.0 KB** |
-| **编码大数组（`50k` 项 → `5.68 MB`）** | 34.30 MB | 18.33 MB *(省 1.9x)* | **5.72 MB** *(省 6.0x)* | — |
+| **解码大数组**<br>（`50k` 项，`5.68 MB`） | 25.59 MB | 13.05 MB<br>*(省 2.0x)* | **6.95 MB**<br>*(省 3.7x)* | **16.0 KB** |
+| **解码稀疏投影**<br>（`15k` 项，`7.61 MB`） | 20.91 MB | 2.34 MB<br>*(省 8.9x)* | **1.55 MB**<br>*(省 13.5x)* | **16.0 KB** |
+| **编码大数组**<br>（`50k` 项 → `5.68 MB`） | 34.30 MB | 18.33 MB<br>*(省 1.9x)* | **5.72 MB**<br>*(省 6.0x)* | — |
 
 零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见 [性能基准与内存分析](doc/benchmarks.md)（英文）。
 
