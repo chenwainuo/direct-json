@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+Benchmarks/fixtures/
+Benchmarks/SonicRSBench/target/
+*.xcodeproj
+.DS_Store

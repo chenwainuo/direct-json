@@ -1,0 +1,86 @@
+public struct _DirectJSONKeySlice {
+    @usableFromInline
+    let start: UnsafePointer<UInt8>
+
+    public let count: Int
+
+    public let hasEscape: Bool
+
+    @inlinable
+    @inline(__always)
+    init(start: UnsafePointer<UInt8>, count: Int, hasEscape: Bool = false) {
+        self.start = start
+        self.count = count
+        self.hasEscape = hasEscape
+    }
+
+    @inlinable
+    @inline(__always)
+    public func byte(at offset: Int) -> UInt8 {
+        start.advanced(by: offset).pointee
+    }
+
+    @inlinable
+    @inline(__always)
+    public func equals(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
+        count == utf8.count && UnsafeBufferPointer(start: start, count: count).elementsEqual(utf8)
+    }
+
+    @inlinable
+    @inline(__always)
+    public func matches2(_ offset: Int, _ b0: UInt8, _ b1: UInt8) -> Bool {
+        let expected = UInt16(b0) | (UInt16(b1) &<< 8)
+        let actual = UnsafeRawPointer(start.advanced(by: offset))
+            .loadUnaligned(as: UInt16.self)
+            .littleEndian
+        return actual == expected
+    }
+
+    @inlinable
+    @inline(__always)
+    public func matches4(
+        _ offset: Int,
+        _ b0: UInt8,
+        _ b1: UInt8,
+        _ b2: UInt8,
+        _ b3: UInt8
+    ) -> Bool {
+        let expected =
+            UInt32(b0)
+            | (UInt32(b1) &<< 8)
+            | (UInt32(b2) &<< 16)
+            | (UInt32(b3) &<< 24)
+        let actual = UnsafeRawPointer(start.advanced(by: offset))
+            .loadUnaligned(as: UInt32.self)
+            .littleEndian
+        return actual == expected
+    }
+
+    @inlinable
+    @inline(__always)
+    public func matches8(
+        _ offset: Int,
+        _ b0: UInt8,
+        _ b1: UInt8,
+        _ b2: UInt8,
+        _ b3: UInt8,
+        _ b4: UInt8,
+        _ b5: UInt8,
+        _ b6: UInt8,
+        _ b7: UInt8
+    ) -> Bool {
+        let expected =
+            UInt64(b0)
+            | (UInt64(b1) &<< 8)
+            | (UInt64(b2) &<< 16)
+            | (UInt64(b3) &<< 24)
+            | (UInt64(b4) &<< 32)
+            | (UInt64(b5) &<< 40)
+            | (UInt64(b6) &<< 48)
+            | (UInt64(b7) &<< 56)
+        let actual = UnsafeRawPointer(start.advanced(by: offset))
+            .loadUnaligned(as: UInt64.self)
+            .littleEndian
+        return actual == expected
+    }
+}
