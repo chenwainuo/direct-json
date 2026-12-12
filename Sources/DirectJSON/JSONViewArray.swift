@@ -188,7 +188,7 @@ where Element: DirectJSONViewDecodable & ~Escapable {
         } else {
             let elemStart = parser.currentOffset
             let first = try Element(from: &parser)
-            if parser.consumeArrayEndIfPresent() {
+            if !(try parser.expectCommaOrArrayEnd()) {
                 ptr = parser.core.arenaAllocate(byteCount: stride, alignment: align)
                 ptr.storeBytes(of: first, as: Element.self)
                 self.init(
@@ -199,7 +199,6 @@ where Element: DirectJSONViewDecodable & ~Escapable {
                 )
                 return
             }
-            try parser.expectComma()
             let firstBytes = Swift.max(2, parser.currentOffset &- elemStart)
             if parser.nestingDepth == 1 {
                 let est = parser.remainingBytes / firstBytes
@@ -230,8 +229,7 @@ where Element: DirectJSONViewDecodable & ~Escapable {
             dst.storeBytes(of: try Element(from: &parser), as: Element.self)
             dst = dst.advanced(by: stride)
             count &+= 1
-            if parser.consumeArrayEndIfPresent() { break }
-            try parser.expectComma()
+            if !(try parser.expectCommaOrArrayEnd()) { break }
         }
 
         self.init(

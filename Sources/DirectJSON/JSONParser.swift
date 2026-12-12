@@ -170,6 +170,20 @@ func swarPow10UInt64(_ len: Int) -> UInt64 {
 
 @inlinable
 @inline(__always)
+func inlinePow10Float(_ exp: Int) -> Float {
+    switch exp {
+    case 1: return 1e1
+    case 2: return 1e2
+    case 3: return 1e3
+    case 4: return 1e4
+    case 5: return 1e5
+    case 6: return 1e6
+    default: return 1e0
+    }
+}
+
+@inlinable
+@inline(__always)
 func swarNonDigitMask(_ chunk: UInt64) -> UInt64 {
     ((chunk &+ 0x4646_4646_4646_4646) | (chunk &- 0x3030_3030_3030_3030)) & 0x8080_8080_8080_8080
 }
@@ -462,10 +476,29 @@ public struct _DirectJSONParserCore: ~Copyable {
 
     // MARK: - Whitespace & Structural Tokens
 
-    /// Ultra-compact loop-free inline whitespace check (handles compact JSON, single space, and '\n    ' indent with zero loop bloat).
+    /// Ultra-compact loop-free inline whitespace check for scalar values (compact JSON or single space).
     @inlinable
     @inline(__always)
     mutating func peekNonWhitespaceByte() -> UInt8 {
+        let p = cur
+        if p < end {
+            let b = p.pointee
+            if b > 0x20 { return b }
+            if b == 0x20 {
+                let next = p.advanced(by: 1)
+                if next < end && next.pointee > 0x20 {
+                    cur = next
+                    return next.pointee
+                }
+            }
+        }
+        return peekNonWhitespaceByteSlow()
+    }
+
+    /// Ultra-compact loop-free inline whitespace check for speculative fast-path tokens (compact, single space, or '\n    ').
+    @inlinable
+    @inline(__always)
+    mutating func peekSpeculativeByte() -> UInt8 {
         let p = cur
         if p < end {
             let b = p.pointee
@@ -484,6 +517,70 @@ public struct _DirectJSONParserCore: ~Copyable {
                         cur = n5
                         return n5.pointee
                     }
+                }
+            }
+        }
+        return peekNonWhitespaceByteSlow()
+    }
+
+    /// Loop-free parallel 16-byte whitespace skipper after `'\n'`.
+    /// Issues both 8-byte space-mask loads in parallel (no serial dependency for 8...15 space indents)
+    /// and returns `(pointer, xorByte)` where `xorByte == pointer.pointee ^ 0x20` (zero extra `ldrb` load!).
+    @inlinable
+    @inline(__always)
+    func skipNewlineSpacesFast(_ nl: UnsafePointer<UInt8>) -> (
+        ptr: UnsafePointer<UInt8>, xorByte: UInt8
+    )? {
+        let q = nl.advanced(by: 1)
+        if q.distance(to: end) >= 16 {
+            let d0 =
+                UnsafeRawPointer(q).loadUnaligned(as: UInt64.self).littleEndian
+                ^ 0x2020_2020_2020_2020
+            let d1 =
+                UnsafeRawPointer(q.advanced(by: 8)).loadUnaligned(as: UInt64.self).littleEndian
+                ^ 0x2020_2020_2020_2020
+            if d0 != 0 {
+                let tz = d0.trailingZeroBitCount
+                let idx = tz &>> 3
+                return (q.advanced(by: idx), UInt8(truncatingIfNeeded: d0 &>> (idx &<< 3)))
+            }
+            if d1 != 0 {
+                let tz = d1.trailingZeroBitCount
+                let idx = tz &>> 3
+                return (q.advanced(by: 8 &+ idx), UInt8(truncatingIfNeeded: d1 &>> (idx &<< 3)))
+            }
+        }
+        return nil
+    }
+
+    /// Loop-free inline structural peek handling compact JSON (2 inst), single space,
+    /// and pretty-printed '\n' + 0...15 spaces of indentation with zero slow-path calls.
+    @inlinable
+    @inline(__always)
+    mutating func peekStructuralByte() -> UInt8 {
+        let p = cur
+        if p < end {
+            let b = p.pointee
+            if b > 0x20 { return b }
+            if b == 0x0A {
+                if let hit = skipNewlineSpacesFast(p) {
+                    let nb = hit.xorByte ^ 0x20
+                    if nb > 0x20 {
+                        cur = hit.ptr
+                        return nb
+                    }
+                } else {
+                    let q = p.advanced(by: 1)
+                    if q < end && q.pointee > 0x20 {
+                        cur = q
+                        return q.pointee
+                    }
+                }
+            } else if b == 0x20 {
+                let next = p.advanced(by: 1)
+                if next < end && next.pointee > 0x20 {
+                    cur = next
+                    return next.pointee
                 }
             }
         }
@@ -569,7 +666,7 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func expectObjectStart() throws(DirectJSONError) {
-        let b = peekNonWhitespaceByte()
+        let b = peekStructuralByte()
         guard b == 0x7B else { try failUnexpected(b, expected: .objectStart) }
         cur = cur.advanced(by: 1)
         depth &+= 1
@@ -579,7 +676,18 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func consumeObjectEndIfPresent() -> Bool {
-        if peekNonWhitespaceByte() == 0x7D {
+        if peekSpeculativeByte() == 0x7D {
+            cur = cur.advanced(by: 1)
+            depth &-= 1
+            return true
+        }
+        return false
+    }
+
+    @inlinable
+    @inline(__always)
+    mutating func consumeObjectEndAtCurrent() -> Bool {
+        if cur < end && cur.pointee == 0x7D {
             cur = cur.advanced(by: 1)
             depth &-= 1
             return true
@@ -590,7 +698,7 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func expectArrayStart() throws(DirectJSONError) {
-        let b = peekNonWhitespaceByte()
+        let b = peekSpeculativeByte()
         guard b == 0x5B else { try failUnexpected(b, expected: .arrayStart) }
         cur = cur.advanced(by: 1)
         depth &+= 1
@@ -600,7 +708,7 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func consumeArrayEndIfPresent() -> Bool {
-        if peekNonWhitespaceByte() == 0x5D {
+        if peekStructuralByte() == 0x5D {
             cur = cur.advanced(by: 1)
             depth &-= 1
             return true
@@ -619,7 +727,7 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func expectComma() throws(DirectJSONError) {
-        let b = peekNonWhitespaceByte()
+        let b = peekSpeculativeByte()
         guard b == 0x2C else { try failUnexpected(b, expected: .comma) }
         cur = cur.advanced(by: 1)
     }
@@ -627,7 +735,7 @@ public struct _DirectJSONParserCore: ~Copyable {
     @inlinable
     @inline(__always)
     mutating func expectCommaOrObjectEnd() throws(DirectJSONError) -> Bool {
-        let b = peekNonWhitespaceByte()
+        let b = peekStructuralByte()
         if b == 0x2C {
             cur = cur.advanced(by: 1)
             return true
@@ -642,12 +750,142 @@ public struct _DirectJSONParserCore: ~Copyable {
 
     @inlinable
     @inline(__always)
+    mutating func expectCommaOrArrayEnd() throws(DirectJSONError) -> Bool {
+        let p = cur
+        if p < end {
+            let b = p.pointee
+            if b == 0x2C {
+                cur = p.advanced(by: 1)
+                return true
+            }
+            if b == 0x5D {
+                cur = p.advanced(by: 1)
+                depth &-= 1
+                return false
+            }
+        }
+        return try expectCommaOrArrayEndSlow()
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func expectCommaOrArrayEndSlow() throws(DirectJSONError) -> Bool {
+        let b = peekNonWhitespaceByteSlow()
+        if b == 0x2C {
+            cur = cur.advanced(by: 1)
+            return true
+        }
+        if b == 0x5D {
+            cur = cur.advanced(by: 1)
+            depth &-= 1
+            return false
+        }
+        try failUnexpected(b, expected: .comma)
+    }
+
+    @inlinable
+    @inline(__always)
     mutating func consumeCommaIfPresent() -> Bool {
         if peekNonWhitespaceByte() == 0x2C {
             cur = cur.advanced(by: 1)
             return true
         }
         return false
+    }
+
+    @inlinable
+    @inline(__always)
+    mutating func expectQuoteAtCurrent() throws(DirectJSONError) {
+        if cur < end && cur.pointee == 0x22 { return }
+        try failUnexpected(cur < end ? cur.pointee : 0, expected: .quote)
+    }
+
+    @inlinable
+    @inline(__always)
+    mutating func prepareKeyStart() throws(DirectJSONError) {
+        let p = cur
+        if p < end && p.pointee == 0x22 { return }
+        let b = peekStructuralByte()
+        guard b == 0x22 else { try failUnexpected(b, expected: .quote) }
+    }
+
+    /// Fused object loop step after a field value:
+    /// - Consumes `,`, skips whitespace/pretty indentation, verifies opening `"`, and returns `true` (`cur` points at `"`).
+    /// - Or consumes `}` (skipping whitespace/pretty indentation), decrements `depth`, and returns `false`.
+    @inlinable
+    @inline(__always)
+    mutating func advanceToNextKeyOrObjectEnd() throws(DirectJSONError) -> Bool {
+        let p0 = cur
+        let rem = p0.distance(to: end)
+        if rem >= 2 {
+            let w = UnsafeRawPointer(p0).loadUnaligned(as: UInt16.self).littleEndian
+            if w == 0x222C {  // ',"' — compact JSON hot path (1 load, 1 compare!)
+                cur = p0.advanced(by: 1)
+                return true
+            }
+            if w == 0x0A2C {  // ',\n' — pretty JSON hot path (parallel 16B indent skip, zero extra load!)
+                if let hit = skipNewlineSpacesFast(p0.advanced(by: 1)),
+                    hit.xorByte == (0x22 ^ 0x20)
+                {
+                    cur = hit.ptr
+                    return true
+                }
+                return try advanceToNextKeyOrObjectEndSlow()
+            }
+            let b0 = UInt8(truncatingIfNeeded: w)
+            if b0 == 0x7D {
+                cur = p0.advanced(by: 1)
+                depth &-= 1
+                return false
+            }
+            if b0 == 0x0A, let hit = skipNewlineSpacesFast(p0), hit.xorByte == (0x7D ^ 0x20) {
+                cur = hit.ptr.advanced(by: 1)
+                depth &-= 1
+                return false
+            }
+        } else if rem == 1 && p0.pointee == 0x7D {
+            cur = p0.advanced(by: 1)
+            depth &-= 1
+            return false
+        }
+        return try advanceToNextKeyOrObjectEndSlow()
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func advanceToNextKeyOrObjectEndSlow() throws(DirectJSONError) -> Bool {
+        let b = peekNonWhitespaceByteSlow()
+        if b == 0x2C {
+            cur = cur.advanced(by: 1)
+            let kb = peekNonWhitespaceByteSlow()
+            guard kb == 0x22 else { try failUnexpected(kb, expected: .quote) }
+            return true
+        }
+        if b == 0x7D {
+            cur = cur.advanced(by: 1)
+            depth &-= 1
+            return false
+        }
+        try failUnexpected(b, expected: .commaOrObjectEnd)
+    }
+
+    @inlinable
+    @inline(__always)
+    mutating func consumeColonAfterKey(offset: Int) throws(DirectJSONError) {
+        let p = cur.advanced(by: offset)
+        if p.distance(to: end) >= 4 {
+            let v = UnsafeRawPointer(p).loadUnaligned(as: UInt32.self).littleEndian
+            if (v & 0xFF) == 0x3A {
+                cur = p.advanced(by: (v & 0xFF00) == 0x2000 ? 2 : 1)
+                return
+            }
+            if (v & 0x00FF_FFFF) == 0x0020_3A20 {
+                cur = p.advanced(by: 3)
+                return
+            }
+        }
+        cur = p
+        try expectColon()
     }
 
     @inlinable
@@ -914,6 +1152,197 @@ public struct _DirectJSONParserCore: ~Copyable {
         }
         let raw = _DirectJSONKeySlice(start: keyStart, count: count, hasEscape: hasEscape)
         return hasEscape ? try materializeUnescapedKey(raw) : raw
+    }
+
+    /// Register-resident loop that skips one or more consecutive unescaped unknown fields
+    /// whose first key byte is NOT in `knownFirstByteMask` (bits 0...63 map ASCII 0x40...0x7F;
+    /// bit 0x1C for '\\' is always set by the macro).
+    /// Precondition: `cur` points at the opening `"` (`0x22`) of a key that ALREADY missed the direct trie.
+    /// Returns:
+    /// - `0`: consumed closing `}` and decremented `depth` (object finished).
+    /// - `1`: stopped at the next key's opening `"` (`cur` points at `"`) which may match a known/escaped key.
+    /// - `2`: current key could not be fast-skipped (escaped, >15B, or spaced colon); `cur` points at its `"`.
+    @usableFromInline
+    @inline(never)
+    mutating func skipUnknownFieldsLoop(knownFirstByteMask: UInt64) throws(DirectJSONError)
+        -> UInt8
+    {
+        var p = cur
+        let end = self.end
+        let isFastSkip = self.fastSkip
+        var first = true
+
+        while true {
+            if !first {
+                guard p.distance(to: end) >= 2 else {
+                    cur = p
+                    return 2
+                }
+                let c = p[1] &- 0x40
+                if c >= 64 || ((knownFirstByteMask &>> c) & 1) != 0 {
+                    cur = p
+                    return 1
+                }
+            }
+            first = false
+
+            guard p.distance(to: end) >= 18 else {
+                cur = p
+                return 2
+            }
+            let keyStart = p.advanced(by: 1)
+            guard
+                let idx = simd16FirstHitIndex(
+                    simd16StringFastStopMask(
+                        UnsafeRawPointer(keyStart).loadUnaligned(as: SIMD16<UInt8>.self)
+                    )
+                )
+            else {
+                cur = p
+                return 2
+            }
+            let hit = keyStart.advanced(by: idx)
+            guard hit.pointee == 0x22 && hit[1] == 0x3A else {
+                cur = p
+                return 2
+            }
+
+            p = hit.advanced(by: 2)
+            guard p < end else {
+                cur = p
+                try fail(.unexpectedEOF)
+            }
+            let vb = p.pointee
+            if vb == 0x22 {
+                p = p.advanced(by: 1)
+                try skipStringReg(&p)
+            } else if vb == 0x7B || vb == 0x5B {
+                cur = p
+                if isFastSkip {
+                    try skipContainerSIMD()
+                } else {
+                    try skipContainer(opening: vb)
+                }
+                p = cur
+            } else if vb &- 0x31 < 9 && p.distance(to: end) >= 8 {
+                let chunk = UnsafeRawPointer(p).loadUnaligned(as: UInt64.self).littleEndian
+                let nd = swarNonDigitMask(chunk)
+                if nd != 0 {
+                    let len = nd.trailingZeroBitCount &>> 3
+                    let stop = p[len]
+                    if stop != 0x2E && (stop | 0x20) != 0x65 {
+                        p = p.advanced(by: len)
+                    } else if stop == 0x2E {
+                        let fp = p.advanced(by: len &+ 1)
+                        if fp.distance(to: end) >= 8 {
+                            let fChunk = UnsafeRawPointer(fp).loadUnaligned(as: UInt64.self)
+                                .littleEndian
+                            let fnd = swarNonDigitMask(fChunk)
+                            if fnd != 0 && (fnd & 0x80) == 0 {
+                                let flen = fnd.trailingZeroBitCount &>> 3
+                                if (fp[flen] | 0x20) != 0x65 {
+                                    p = fp.advanced(by: flen)
+                                } else {
+                                    cur = p
+                                    try skipNumberSlow()
+                                    p = cur
+                                }
+                            } else {
+                                cur = p
+                                try skipNumberSlow()
+                                p = cur
+                            }
+                        } else {
+                            cur = p
+                            try skipNumberSlow()
+                            p = cur
+                        }
+                    } else {
+                        cur = p
+                        try skipNumberSlow()
+                        p = cur
+                    }
+                } else {
+                    cur = p
+                    try skipNumberSlow()
+                    p = cur
+                }
+            } else if vb == 0x74 || vb == 0x66 || vb == 0x6E {
+                try skipLiteralReg(&p, lead: vb)
+            } else {
+                cur = p
+                try skipValueSlow()
+                p = cur
+            }
+
+            guard p < end else {
+                cur = p
+                try fail(.unexpectedEOF)
+            }
+            let sep = p.pointee
+            if sep == 0x2C {
+                p = p.advanced(by: 1)
+                if p < end && p.pointee == 0x22 { continue }
+                cur = p
+                try prepareKeyStart()
+                return 1
+            }
+            if sep == 0x7D {
+                cur = p.advanced(by: 1)
+                depth &-= 1
+                return 0
+            }
+            cur = p
+            return (try advanceToNextKeyOrObjectEnd()) ? 1 : 0
+        }
+    }
+
+    /// Fallback scanner invoked only when direct-from-cur key dispatch misses (unknown or escaped key).
+    /// Precondition: `cur` already points at the opening `"` (`0x22`).
+    /// Returns a slice with `hasEscape == true` ONLY if the raw key contained escapes (already unescaped into scratch).
+    @inlinable
+    @inline(__always)
+    mutating func skipOrReadEscapedKeyAndColon() throws(DirectJSONError) -> _DirectJSONKeySlice {
+        let p = cur
+        if p.distance(to: end) >= 18 {
+            let keyStart = p.advanced(by: 1)
+            if let idx = simd16FirstHitIndex(
+                simd16StringFastStopMask(
+                    UnsafeRawPointer(keyStart).loadUnaligned(as: SIMD16<UInt8>.self)
+                )
+            ) {
+                let hit = keyStart.advanced(by: idx)
+                if hit.pointee == 0x22 && hit[1] == 0x3A {
+                    cur = hit.advanced(by: 2)
+                    return _DirectJSONKeySlice(start: keyStart, count: idx, hasEscape: false)
+                }
+            }
+        }
+        return try readFallbackKeyAndColonSlow()
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func readFallbackKeyAndColonSlow() throws(DirectJSONError) -> _DirectJSONKeySlice {
+        let keyStart = cur.advanced(by: 1)
+        cur = keyStart
+        let (count, hasEscape) = try scanRawStringBodySlow(from: keyStart)
+        var p = cur
+        if p < end && p.pointee == 0x3A {
+            p = p.advanced(by: 1)
+            if p < end && p.pointee == 0x20 { p = p.advanced(by: 1) }
+            cur = p
+        } else if p.distance(to: end) >= 2 && p.pointee == 0x20 && p[1] == 0x3A {
+            p = p.advanced(by: 2)
+            if p < end && p.pointee == 0x20 { p = p.advanced(by: 1) }
+            cur = p
+        } else {
+            try expectColon()
+        }
+        let raw = _DirectJSONKeySlice(start: keyStart, count: count, hasEscape: hasEscape)
+        if !hasEscape { return raw }
+        let unescaped = try materializeUnescapedKey(raw)
+        return _DirectJSONKeySlice(start: unescaped.start, count: unescaped.count, hasEscape: true)
     }
 
     @usableFromInline
@@ -1374,44 +1803,51 @@ public struct _DirectJSONParserCore: ~Copyable {
     mutating func parseDouble() throws(DirectJSONError) -> Double {
         let first = peekNonWhitespaceByte()
         let p0 = cur
-        if p0.distance(to: end) >= 20 {
+        if p0.distance(to: end) >= 10 {
             let d0 = first &- 0x31
-            if d0 < 9 {  // '1'...'9' hot path (zero sign/zero checks, zero per-digit EOF checks)
-                var mantissa = UInt64(d0 &+ 1)
-                var digits = 1
+            if d0 < 9 {
+                var m = UInt64(d0 &+ 1)
                 var p = p0.advanced(by: 1)
-                while true {
-                    let d = p.pointee &- 0x30
-                    if d > 9 { break }
-                    if digits >= 15 { return try parseDoubleSlow() }
-                    mantissa = mantissa &* 10 &+ UInt64(d)
-                    digits &+= 1
+                let d1 = p.pointee &- 0x30
+                if d1 <= 9 {
+                    m = m &* 10 &+ UInt64(d1)
                     p = p.advanced(by: 1)
-                }
-                if p.pointee == 0x2E {
-                    p = p.advanced(by: 1)
-                    let f0 = p.pointee &- 0x30
-                    if f0 > 9 || digits >= 15 { return try parseDoubleSlow() }
-                    mantissa = mantissa &* 10 &+ UInt64(f0)
-                    digits &+= 1
-                    var fracDigits = 1
-                    p = p.advanced(by: 1)
-                    while true {
-                        let d = p.pointee &- 0x30
-                        if d > 9 { break }
-                        if digits >= 15 { return try parseDoubleSlow() }
-                        mantissa = mantissa &* 10 &+ UInt64(d)
-                        digits &+= 1
-                        fracDigits &+= 1
+                    let d2 = p.pointee &- 0x30
+                    if d2 <= 9 {
+                        m = m &* 10 &+ UInt64(d2)
                         p = p.advanced(by: 1)
+                        let d3 = p.pointee &- 0x30
+                        if d3 <= 9 {
+                            m = m &* 10 &+ UInt64(d3)
+                            p = p.advanced(by: 1)
+                        }
                     }
-                    if p.pointee == 0x65 || p.pointee == 0x45 { return try parseDoubleSlow() }
-                    cur = p
-                    return Double(mantissa) / pow10Table[unchecked: fracDigits]
                 }
-                if p.pointee == 0x65 || p.pointee == 0x45 { return try parseDoubleSlow() }
-                cur = p
-                return Double(mantissa)
+                let b = p.pointee
+                if b == 0x2E {
+                    let f0 = p[1] &- 0x30
+                    if f0 <= 9 {
+                        m = m &* 10 &+ UInt64(f0)
+                        let f1 = p[2] &- 0x30
+                        if f1 <= 9 {
+                            m = m &* 10 &+ UInt64(f1)
+                            let stop = p[3]
+                            if stop &- 0x30 > 9 && (stop | 0x20) != 0x65 {
+                                cur = p.advanced(by: 3)
+                                return Double(m) / 100.0
+                            }
+                        } else {
+                            let stop = p[2]
+                            if (stop | 0x20) != 0x65 {
+                                cur = p.advanced(by: 2)
+                                return Double(m) / 10.0
+                            }
+                        }
+                    }
+                } else if b &- 0x30 > 9 && (b | 0x20) != 0x65 {
+                    cur = p
+                    return Double(m)
+                }
             }
         }
         return try parseDoubleSlow()
@@ -1447,9 +1883,9 @@ public struct _DirectJSONParserCore: ~Copyable {
                     frac &+= 1
                     p = p.advanced(by: 1)
                 }
-                if frac <= 10 && (p == end || (p.pointee != 0x65 && p.pointee != 0x45)) {
+                if frac <= 6 && (p == end || (p.pointee | 0x20) != 0x65) {
                     cur = p
-                    return Float(m) / floatPow10Table[unchecked: frac]
+                    return Float(m) / inlinePow10Float(frac)
                 }
                 return try parseFloatSlow()
             }
@@ -2400,6 +2836,9 @@ public struct _DirectJSONParser: ~Copyable, ~Escapable {
     public mutating func consumeObjectEndIfPresent() -> Bool { core.consumeObjectEndIfPresent() }
     @inlinable
     @inline(__always)
+    public mutating func consumeObjectEndAtCurrent() -> Bool { core.consumeObjectEndAtCurrent() }
+    @inlinable
+    @inline(__always)
     public mutating func expectArrayStart() throws(DirectJSONError) { try core.expectArrayStart() }
     @inlinable
     @inline(__always)
@@ -2417,6 +2856,11 @@ public struct _DirectJSONParser: ~Copyable, ~Escapable {
     }
     @inlinable
     @inline(__always)
+    public mutating func expectCommaOrArrayEnd() throws(DirectJSONError) -> Bool {
+        try core.expectCommaOrArrayEnd()
+    }
+    @inlinable
+    @inline(__always)
     public mutating func consumeCommaIfPresent() -> Bool { core.consumeCommaIfPresent() }
     @inlinable
     @inline(__always)
@@ -2424,9 +2868,63 @@ public struct _DirectJSONParser: ~Copyable, ~Escapable {
 
     @inlinable
     @inline(__always)
-    public mutating func prepareSpeculativeKey(minLength: Int) -> Bool {
-        core.peekNonWhitespaceByte() == 0x22 && core.remainingBytes >= minLength
+    public mutating func prepareFirstSpeculativeKey(minLength: Int) -> Bool {
+        core.peekStructuralByte() == 0x22 && core.remainingBytes >= minLength
     }
+    @inlinable
+    @inline(__always)
+    public mutating func prepareSpeculativeKey(minLength: Int) -> Bool {
+        core.peekSpeculativeByte() == 0x22 && core.remainingBytes >= minLength
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func expectQuoteAtCurrent() throws(DirectJSONError) {
+        try core.expectQuoteAtCurrent()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func prepareKeyStart() throws(DirectJSONError) {
+        try core.prepareKeyStart()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func advanceToNextKeyOrObjectEnd() throws(DirectJSONError) -> Bool {
+        try core.advanceToNextKeyOrObjectEnd()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func advanceToNextKeyOrObjectEndCold() throws(DirectJSONError) -> Bool {
+        try core.advanceToNextKeyOrObjectEndSlow()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func consumeColonAfterKey(offset: Int) throws(DirectJSONError) {
+        try core.consumeColonAfterKey(offset: offset)
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func skipUnknownFieldsLoop(knownFirstByteMask: UInt64) throws(DirectJSONError)
+        -> UInt8
+    {
+        try core.skipUnknownFieldsLoop(knownFirstByteMask: knownFirstByteMask)
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func skipOrReadEscapedKeyAndColon() throws(DirectJSONError)
+        -> _DirectJSONKeySlice
+    {
+        try core.skipOrReadEscapedKeyAndColon()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func readFallbackKeyAndColonSlow() throws(DirectJSONError)
+        -> _DirectJSONKeySlice
+    {
+        try core.readFallbackKeyAndColonSlow()
+    }
+    @inlinable
+    @inline(__always)
+    public mutating func skipValueSlow() throws(DirectJSONError) { try core.skipValueSlow() }
     @inlinable
     @inline(__always)
     public func curByte(at offset: Int) -> UInt8 { core.cur.advanced(by: offset).pointee }

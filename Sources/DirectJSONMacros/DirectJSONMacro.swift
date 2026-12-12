@@ -181,11 +181,21 @@ public struct DirectJSONMacro: ExtensionMacro {
         case data(DataStrategy)
         case transform(String)
 
+        private static let trivialTypes: Set<String> = [
+            "Bool", "Int", "Int8", "Int16", "Int32", "Int64",
+            "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+            "Double", "Float", "JSONStringSlice", "RawJSONSlice",
+            "Bool?", "Int?", "Int8?", "Int16?", "Int32?", "Int64?",
+            "UInt?", "UInt8?", "UInt16?", "UInt32?", "UInt64?",
+            "Double?", "Float?", "JSONStringSlice?", "RawJSONSlice?",
+        ]
+
         func decodeStatements(
             targetVar: String,
             declareLet: Bool,
             typeSyntax: String,
-            isOptional: Bool
+            isOptional: Bool,
+            guardNilAssign: Bool = false
         ) -> [String] {
             if case .transform(let typeName) = self {
                 let body =
@@ -212,7 +222,20 @@ public struct DirectJSONMacro: ExtensionMacro {
                         : "try _DirectJSONRuntime.decodeBase64Data(from: &parser)"
                 case .transform: ""
                 }
-            return [declareLet ? "let \(targetVar) = \(expr)" : "\(targetVar) = \(expr)"]
+            if declareLet { return ["let \(targetVar) = \(expr)"] }
+            let needsReleaseGuard: Bool =
+                switch self {
+                case .standard: guardNilAssign && !Self.trivialTypes.contains(typeSyntax)
+                case .data: guardNilAssign
+                case .date, .transform: false
+                }
+            if needsReleaseGuard {
+                return [
+                    "let __dj_nv = \(expr)",
+                    "if \(targetVar) == nil { \(targetVar) = __dj_nv } else { \(targetVar) = __dj_nv }",
+                ]
+            }
+            return ["\(targetVar) = \(expr)"]
         }
 
         private static func directDecodeExpr(_ typeSyntax: String) -> String {
@@ -294,6 +317,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             codingStrategy: CodingStrategy
     }
     private struct TrieEntry {
+        let fieldID: Int
         let utf8Bytes: [UInt8]
         let emissionLines: [String]
     }
@@ -943,13 +967,19 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "            try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)",
                 ])
             } else {
+                let entries = makeTrieEntries(
+                    properties: props,
+                    targetPrefix: "__dj_v",
+                    hasPrefix: "__dj_has",
+                    guardNilAssign: !isNonEscapable
+                )
+                let usesDirectCur = canUseDirectCurTrie(entries)
+                if usesDirectCur {
+                    lines.append("            try parser.prepareKeyStart()")
+                }
                 lines.append("            while true {")
                 emitGeneralObjectLoopBody(
-                    entries: makeTrieEntries(
-                        properties: props,
-                        targetPrefix: "__dj_v",
-                        hasPrefix: "__dj_has"
-                    ),
+                    entries: entries,
                     unknownKeys: options.unknownKeys,
                     indent: "                ",
                     into: &lines
@@ -970,12 +1000,18 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
 
         let useDirectArgs = !isNonEscapable && props.count <= 16
+        let useDedicatedUnordered = useDirectArgs && props.count <= 8
         let partialInit =
             isNonEscapable
             ? "_DirectJSONPartial(__dj_witness: parser._witness)" : "_DirectJSONPartial()"
         let bodyIndent = useDirectArgs ? "        " : "            "
 
         func emitMiss(state: Int, parsedCount: Int, indent: String, into out: inout [String]) {
+            if state == 0 && useDedicatedUnordered {
+                out.append("\(indent)self = try Self(_directJSONUnordered: &parser)")
+                out.append("\(indent)return")
+                return
+            }
             if useDirectArgs {
                 var args: [String] = []
                 for k in 0..<props.count {
@@ -1028,7 +1064,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             )
             if i == 0 {
                 initLines.append(
-                    "\(bodyIndent)guard parser.prepareSpeculativeKey(minLength: \(litBytes.count)) && \(cond) else {"
+                    "\(bodyIndent)guard parser.prepareFirstSpeculativeKey(minLength: \(litBytes.count)) && \(cond) else {"
                 )
                 emitMiss(state: 0, parsedCount: 0, indent: bodyIndent + "    ", into: &initLines)
                 initLines.append("\(bodyIndent)}")
@@ -1146,19 +1182,53 @@ public struct DirectJSONMacro: ExtensionMacro {
             hasPrefix = "__dj_p.has"
         }
 
-        resumeLines.append(contentsOf: [
-            "        var __dj_enterLoop = true", "        if __dj_state == 0 {",
-            "            __dj_enterLoop = !parser.consumeObjectEndIfPresent()",
-            "        } else if __dj_state == 1 {",
-            "            __dj_enterLoop = try parser.expectCommaOrObjectEnd()", "        }",
-            "        if __dj_enterLoop {", "            while true {",
-        ])
+        let resumeEntries = makeTrieEntries(
+            properties: props,
+            targetPrefix: targetPrefix,
+            hasPrefix: hasPrefix,
+            guardNilAssign: !isNonEscapable
+        )
+        if canUseDirectCurTrie(resumeEntries) {
+            if useDedicatedUnordered {
+                resumeLines.append(contentsOf: [
+                    "        var __dj_enterLoop = true",
+                    "        if __dj_state == 1 {",
+                    "            __dj_enterLoop = try parser.advanceToNextKeyOrObjectEndCold()",
+                    "        } else {",
+                    "            try parser.prepareKeyStart()",
+                    "        }",
+                    "        if __dj_enterLoop {",
+                    "            while true {",
+                ])
+            } else {
+                resumeLines.append(contentsOf: [
+                    "        var __dj_enterLoop = true",
+                    "        if __dj_state == 0 {",
+                    "            if parser.consumeObjectEndAtCurrent() {",
+                    "                __dj_enterLoop = false",
+                    "            } else {",
+                    "                try parser.expectQuoteAtCurrent()",
+                    "            }",
+                    "        } else if __dj_state == 1 {",
+                    "            __dj_enterLoop = try parser.advanceToNextKeyOrObjectEndCold()",
+                    "        } else {",
+                    "            try parser.prepareKeyStart()",
+                    "        }",
+                    "        if __dj_enterLoop {",
+                    "            while true {",
+                ])
+            }
+        } else {
+            resumeLines.append(contentsOf: [
+                "        var __dj_enterLoop = true", "        if __dj_state == 0 {",
+                "            __dj_enterLoop = !parser.consumeObjectEndAtCurrent()",
+                "        } else if __dj_state == 1 {",
+                "            __dj_enterLoop = try parser.expectCommaOrObjectEnd()", "        }",
+                "        if __dj_enterLoop {", "            while true {",
+            ])
+        }
         emitGeneralObjectLoopBody(
-            entries: makeTrieEntries(
-                properties: props,
-                targetPrefix: targetPrefix,
-                hasPrefix: hasPrefix
-            ),
+            entries: resumeEntries,
             unknownKeys: options.unknownKeys,
             indent: "                ",
             into: &resumeLines
@@ -1175,13 +1245,61 @@ public struct DirectJSONMacro: ExtensionMacro {
         )
         resumeLines.append("    }")
         decls.append(resumeLines.joined(separator: "\n"))
+
+        // Dedicated zero-argument unordered decoder for `state == 0` misses (pretty / out-of-order payloads):
+        // eliminates Optional stack-arg marshaling and state switching on every object.
+        if useDedicatedUnordered {
+            var uLines: [String] = [
+                "    @inline(never)",
+                "    private nonisolated init(_directJSONUnordered parser: inout _DirectJSONParser) throws(DirectJSONError) {",
+            ]
+            for p in props where p.storageKind != .initializedLet {
+                uLines.append(
+                    "        var __dj_v\(p.index): \(p.isOptional ? p.typeSyntax : "(\(p.typeSyntax))?") = nil"
+                )
+                if p.storageKind == .optionalWithDefault {
+                    uLines.append("        var __dj_has\(p.index) = false")
+                }
+            }
+            if canUseDirectCurTrie(resumeEntries) {
+                uLines.append(contentsOf: [
+                    "        if !parser.consumeObjectEndAtCurrent() {",
+                    "            try parser.expectQuoteAtCurrent()",
+                    "            while true {",
+                ])
+            } else {
+                uLines.append(contentsOf: [
+                    "        if !parser.consumeObjectEndAtCurrent() {",
+                    "            while true {",
+                ])
+            }
+            emitGeneralObjectLoopBody(
+                entries: resumeEntries,
+                unknownKeys: options.unknownKeys,
+                indent: "                ",
+                into: &uLines
+            )
+            uLines.append("            }")
+            uLines.append("        }")
+            for ign in collected.ignoredOptionalLets { uLines.append("        self.\(ign) = nil") }
+            emitFinalizeAssignments(
+                properties: props,
+                targetPrefix: "__dj_v",
+                hasPrefix: "__dj_has",
+                indent: "        ",
+                into: &uLines
+            )
+            uLines.append("    }")
+            decls.append(uLines.joined(separator: "\n"))
+        }
         return decls
     }
 
     private static func makeTrieEntries(
         properties: [PropertyInfo],
         targetPrefix: String,
-        hasPrefix: String
+        hasPrefix: String,
+        guardNilAssign: Bool = false
     ) -> [TrieEntry] {
         properties.flatMap { p in
             let lines: [String] =
@@ -1190,12 +1308,15 @@ public struct DirectJSONMacro: ExtensionMacro {
                         targetVar: "\(targetPrefix)\(p.index)",
                         declareLet: false,
                         typeSyntax: p.typeSyntax,
-                        isOptional: p.isOptional
+                        isOptional: p.isOptional,
+                        guardNilAssign: guardNilAssign
                     )
                         + (p.storageKind == .optionalWithDefault
                             ? ["\(hasPrefix)\(p.index) = true"] : [])
                 }
-            return p.allKeys.map { TrieEntry(utf8Bytes: Array($0.utf8), emissionLines: lines) }
+            return p.allKeys.map {
+                TrieEntry(fieldID: p.index, utf8Bytes: Array($0.utf8), emissionLines: lines)
+            }
         }
     }
 
@@ -1206,13 +1327,18 @@ public struct DirectJSONMacro: ExtensionMacro {
         indent: String,
         into lines: inout [String]
     ) {
+        // Validate all required fields before initializing any `self` stored properties so
+        // there are zero throwing paths between `self` assignments (eliminates partial-init ARC copies).
+        for p in properties where p.storageKind == .required {
+            let v = "\(targetPrefix)\(p.index)"
+            lines.append(
+                "\(indent)guard let __dj_val\(p.index) = \(v) else { try _DirectJSONRuntime.failMissingField(\"\(escapeForSwiftStringLiteral(p.primaryKey))\") }"
+            )
+        }
         for p in properties {
             let v = "\(targetPrefix)\(p.index)"
             switch p.storageKind {
             case .required:
-                lines.append(
-                    "\(indent)guard let __dj_val\(p.index) = \(v) else { try _DirectJSONRuntime.failMissingField(\"\(escapeForSwiftStringLiteral(p.primaryKey))\") }"
-                )
                 lines.append("\(indent)self.\(p.swiftName) = __dj_val\(p.index)")
             case .optionalNoDefault: lines.append("\(indent)self.\(p.swiftName) = \(v)")
             case .nonOptionalWithDefault:
@@ -1528,9 +1654,10 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "        var __dj_key = try parser.readRawKeySlice()",
                     "        if __dj_key.hasEscape { __dj_key = try parser.materializeUnescapedKey(__dj_key) }",
                 ]
-                let entries = cases.flatMap { c in
+                let entries = cases.enumerated().flatMap { (ci, c) in
                     c.allTags.map {
                         TrieEntry(
+                            fieldID: ci,
                             utf8Bytes: Array($0.utf8),
                             emissionLines: ["self = .\(c.caseName)", "return"]
                         )
@@ -1567,9 +1694,10 @@ public struct DirectJSONMacro: ExtensionMacro {
                     lines.append(
                         "            if __dj_key.hasEscape { __dj_key = try parser.materializeUnescapedKey(__dj_key) }"
                     )
-                    let uEntries = unitCases.flatMap { c in
+                    let uEntries = unitCases.enumerated().flatMap { (ci, c) in
                         c.allTags.map {
                             TrieEntry(
+                                fieldID: ci,
                                 utf8Bytes: Array($0.utf8),
                                 emissionLines: ["self = .\(c.caseName)", "return"]
                             )
@@ -1593,7 +1721,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "            if parser.consumeObjectEndIfPresent() { try _DirectJSONRuntime.failInvalidValue(offset: __dj_offset) }",
                     "            let __dj_tag = try parser.readKeySliceAndColon()",
                 ])
-                let objEntries = cases.flatMap { c -> [TrieEntry] in
+                let objEntries = cases.enumerated().flatMap { (ci, c) -> [TrieEntry] in
                     var cLines: [String] = []
                     switch c.paramKind {
                     case .unit:
@@ -1613,6 +1741,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                             )
                             fEntries.append(
                                 TrieEntry(
+                                    fieldID: idx,
                                     utf8Bytes: Array(
                                         convertKey(p.varName, strategy: options.keyStrategy).utf8
                                     ),
@@ -1623,6 +1752,9 @@ public struct DirectJSONMacro: ExtensionMacro {
                             )
                         }
                         cLines.append("if !parser.consumeObjectEndIfPresent() {")
+                        if canUseDirectCurTrie(fEntries) {
+                            cLines.append("    try parser.prepareKeyStart()")
+                        }
                         cLines.append("    while true {")
                         emitGeneralObjectLoopBody(
                             entries: fEntries,
@@ -1651,7 +1783,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                         cLines.append("self = .\(c.caseName)(\(args.joined(separator: ", ")))")
                     }
                     return c.allTags.map {
-                        TrieEntry(utf8Bytes: Array($0.utf8), emissionLines: cLines)
+                        TrieEntry(fieldID: ci, utf8Bytes: Array($0.utf8), emissionLines: cLines)
                     }
                 }
                 emitTrieDispatch(
@@ -1727,6 +1859,13 @@ public struct DirectJSONMacro: ExtensionMacro {
 
     // MARK: - Shared Trie & SWAR Helpers
 
+    private static func canUseDirectCurTrie(_ entries: [TrieEntry]) -> Bool {
+        !entries.isEmpty
+            && entries.allSatisfy { e in
+                e.utf8Bytes.allSatisfy { $0 != 0x22 && $0 != 0x5C && $0 >= 0x20 }
+            }
+    }
+
     private static func emitGeneralObjectLoopBody(
         entries: [TrieEntry],
         unknownKeys: UnknownKeysStrategy,
@@ -1737,6 +1876,90 @@ public struct DirectJSONMacro: ExtensionMacro {
             unknownKeys == .reject
             ? ["try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)"]
             : ["try parser.skipValue()"]
+        if canUseDirectCurTrie(entries) {
+            // Invariant: `parser.cur` already points at the opening `"` (`0x22`).
+            if unknownKeys == .reject {
+                lines.append("\(indent)let __dj_keyOffset = parser.currentOffset")
+            }
+            lines.append("\(indent)var __dj_field = -1")
+            let minLenWithQuote = entries.map { $0.utf8Bytes.count + 1 }.min()!
+            let rootMinRem = minLenWithQuote + 1
+            lines.append("\(indent)if parser.remainingBytes >= \(rootMinRem) {")
+            emitDirectCurTrie(
+                entries: entries,
+                checkedOffsets: [],
+                verifiedRem: rootMinRem,
+                indent: indent + "    ",
+                into: &lines
+            )
+            lines.append("\(indent)}")
+            lines.append("\(indent)if __dj_field < 0 {")
+            if unknownKeys == .ignore {
+                var knownMask: UInt64 = UInt64(1) << (0x5C - 0x40)
+                for e in entries {
+                    if let b0 = e.utf8Bytes.first, b0 >= 0x40 && b0 < 0x80 {
+                        knownMask |= UInt64(1) << (b0 - 0x40)
+                    }
+                }
+                let maskHex = "0x" + String(knownMask, radix: 16, uppercase: true)
+                lines.append(
+                    "\(indent)    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: \(maskHex))"
+                )
+                lines.append("\(indent)    if __dj_sr == 0 { break }")
+                lines.append("\(indent)    if __dj_sr == 1 { continue }")
+                lines.append("\(indent)    let __dj_key = try parser.readFallbackKeyAndColonSlow()")
+                lines.append("\(indent)    if __dj_key.hasEscape {")
+                let escapedEntries = entries.map {
+                    TrieEntry(
+                        fieldID: $0.fieldID,
+                        utf8Bytes: $0.utf8Bytes,
+                        emissionLines: ["__dj_field = \($0.fieldID)"]
+                    )
+                }
+                emitTrieDispatchSingleExit(
+                    keyVar: "__dj_key",
+                    entries: escapedEntries,
+                    breakLabel: nil,
+                    indent: indent + "        ",
+                    into: &lines
+                )
+                lines.append("\(indent)    }")
+            } else {
+                lines.append("\(indent)    let __dj_key = try parser.skipOrReadEscapedKeyAndColon()")
+                lines.append("\(indent)    if __dj_key.hasEscape {")
+                let escapedEntries = entries.map {
+                    TrieEntry(
+                        fieldID: $0.fieldID,
+                        utf8Bytes: $0.utf8Bytes,
+                        emissionLines: ["__dj_field = \($0.fieldID)"]
+                    )
+                }
+                emitTrieDispatchSingleExit(
+                    keyVar: "__dj_key",
+                    entries: escapedEntries,
+                    breakLabel: nil,
+                    indent: indent + "        ",
+                    into: &lines
+                )
+                lines.append("\(indent)    }")
+            }
+            lines.append("\(indent)}")
+            lines.append("\(indent)switch __dj_field {")
+            var emittedFields: Set<Int> = []
+            for e in entries where emittedFields.insert(e.fieldID).inserted {
+                lines.append("\(indent)case \(e.fieldID):")
+                e.emissionLines.forEach { lines.append("\(indent)    \($0)") }
+            }
+            lines.append("\(indent)default:")
+            if unknownKeys == .ignore {
+                lines.append("\(indent)    try parser.skipValueSlow()")
+            } else {
+                mismatch.forEach { lines.append("\(indent)    \($0)") }
+            }
+            lines.append("\(indent)}")
+            lines.append("\(indent)if !(try parser.advanceToNextKeyOrObjectEnd()) { break }")
+            return
+        }
         if unknownKeys == .reject {
             lines.append("\(indent)parser.skipWhitespace()")
             lines.append("\(indent)let __dj_keyOffset = parser.currentOffset")
@@ -1760,10 +1983,99 @@ public struct DirectJSONMacro: ExtensionMacro {
         lines.append("\(indent)if !(try parser.expectCommaOrObjectEnd()) { break }")
     }
 
+    private static func emitDirectCurTrie(
+        entries: [TrieEntry],
+        checkedOffsets: Set<Int>,
+        verifiedRem: Int,
+        indent: String,
+        into lines: inout [String]
+    ) {
+        if entries.count == 1 {
+            let e = entries[0]
+            let kwq = e.utf8Bytes + [0x22]
+            let needRem = kwq.count + 1
+            let remCond = needRem > verifiedRem ? "parser.remainingBytes >= \(needRem)" : nil
+            let matchCond: String? =
+                checkedOffsets.count == kwq.count
+                ? nil
+                : swarMatchExpression(
+                    bytes: kwq,
+                    baseOffset: 1,
+                    byteMethod: "parser.curByte",
+                    matchesPrefix: "parser.curMatches"
+                )
+            let conds = [remCond, matchCond].compactMap { $0 }
+            if conds.isEmpty {
+                lines.append("\(indent)try parser.consumeColonAfterKey(offset: \(kwq.count + 1))")
+                lines.append("\(indent)__dj_field = \(e.fieldID)")
+            } else {
+                lines.append("\(indent)if \(conds.joined(separator: " && ")) {")
+                lines.append(
+                    "\(indent)    try parser.consumeColonAfterKey(offset: \(kwq.count + 1))"
+                )
+                lines.append("\(indent)    __dj_field = \(e.fieldID)")
+                lines.append("\(indent)}")
+            }
+            return
+        }
+
+        let groupMinLen = entries.map { $0.utf8Bytes.count + 1 }.min()!
+        let needRem = groupMinLen + 1
+        let innerIndent: String
+        let nextVerified: Int
+        if needRem > verifiedRem {
+            lines.append("\(indent)if parser.remainingBytes >= \(needRem) {")
+            innerIndent = indent + "    "
+            nextVerified = needRem
+        } else {
+            innerIndent = indent
+            nextVerified = verifiedRem
+        }
+
+        var bestPos = -1
+        var bestDistinct = -1
+        var pos0Distinct = -1
+        for pos in 0..<groupMinLen where !checkedOffsets.contains(pos) {
+            let d = Set(entries.map { pos < $0.utf8Bytes.count ? $0.utf8Bytes[pos] : 0x22 }).count
+            if pos == 0 { pos0Distinct = d }
+            if d > bestDistinct {
+                bestDistinct = d
+                bestPos = pos
+            }
+        }
+        // Prefer byte 0 at the root when it already achieves near-max fan-out (reduces false-positive
+        // collisions with common vowels at byte 1 on unknown keys in sparse payloads).
+        if checkedOffsets.isEmpty && pos0Distinct >= 3 && pos0Distinct >= bestDistinct - 1 {
+            bestPos = 0
+        }
+        let groups = Dictionary(grouping: entries) {
+            bestPos < $0.utf8Bytes.count ? $0.utf8Bytes[bestPos] : 0x22
+        }
+        lines.append("\(innerIndent)switch parser.curByte(at: \(1 + bestPos)) {")
+        let nextChecked = checkedOffsets.union([bestPos])
+        for b in groups.keys.sorted() {
+            let note = (0x20...0x7E).contains(b) ? " // '\(UnicodeScalar(b))'" : ""
+            lines.append("\(innerIndent)case \(formatByteHex(b)):\(note)")
+            emitDirectCurTrie(
+                entries: groups[b]!,
+                checkedOffsets: nextChecked,
+                verifiedRem: nextVerified,
+                indent: innerIndent + "    ",
+                into: &lines
+            )
+        }
+        lines.append("\(innerIndent)default: break")
+        lines.append("\(innerIndent)}")
+
+        if needRem > verifiedRem {
+            lines.append("\(indent)}")
+        }
+    }
+
     private static func emitTrieDispatchSingleExit(
         keyVar: String,
         entries: [TrieEntry],
-        breakLabel: String,
+        breakLabel: String?,
         indent: String,
         into lines: inout [String]
     ) {
@@ -1790,7 +2102,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         entries: [TrieEntry],
         length: Int,
         checkedOffsets: Set<Int>,
-        breakLabel: String,
+        breakLabel: String?,
         indent: String,
         into lines: inout [String]
     ) {
@@ -1798,14 +2110,14 @@ public struct DirectJSONMacro: ExtensionMacro {
             let e = entries[0]
             if checkedOffsets.count == length {
                 e.emissionLines.forEach { lines.append("\(indent)\($0)") }
-                lines.append("\(indent)break \(breakLabel)")
+                if let breakLabel { lines.append("\(indent)break \(breakLabel)") }
                 return
             }
             lines.append(
                 "\(indent)if \(swarMatchExpression(bytes: e.utf8Bytes, byteMethod: "\(keyVar).byte", matchesPrefix: "\(keyVar).matches")) {"
             )
             e.emissionLines.forEach { lines.append("\(indent)    \($0)") }
-            lines.append("\(indent)    break \(breakLabel)")
+            if let breakLabel { lines.append("\(indent)    break \(breakLabel)") }
             lines.append("\(indent)}")
             return
         }
@@ -1820,7 +2132,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
         guard bestPos >= 0 else {
             entries[0].emissionLines.forEach { lines.append("\(indent)\($0)") }
-            lines.append("\(indent)break \(breakLabel)")
+            if let breakLabel { lines.append("\(indent)break \(breakLabel)") }
             return
         }
         let groups = Dictionary(grouping: entries) { $0.utf8Bytes[bestPos] }
@@ -1929,43 +2241,52 @@ public struct DirectJSONMacro: ExtensionMacro {
 
     private static func swarMatchExpression(
         bytes: [UInt8],
+        baseOffset: Int = 0,
         byteMethod: String,
         matchesPrefix: String
     ) -> String {
         let len = bytes.count
         switch len {
         case 0: return "true"
-        case 1: return "\(byteMethod)(at: 0) == \(formatByteHex(bytes[0]))"
-        case 2: return "\(matchesPrefix)2(0, \(formatByteList(bytes[0..<2])))"
+        case 1: return "\(byteMethod)(at: \(baseOffset)) == \(formatByteHex(bytes[0]))"
+        case 2: return "\(matchesPrefix)2(\(baseOffset), \(formatByteList(bytes[0..<2])))"
         case 3:
             return
-                "\(matchesPrefix)2(0, \(formatByteList(bytes[0..<2]))) && \(byteMethod)(at: 2) == \(formatByteHex(bytes[2]))"
-        case 4: return "\(matchesPrefix)4(0, \(formatByteList(bytes[0..<4])))"
+                "\(matchesPrefix)2(\(baseOffset), \(formatByteList(bytes[0..<2]))) && \(byteMethod)(at: \(baseOffset + 2)) == \(formatByteHex(bytes[2]))"
+        case 4: return "\(matchesPrefix)4(\(baseOffset), \(formatByteList(bytes[0..<4])))"
         case 5:
             return
-                "\(matchesPrefix)4(0, \(formatByteList(bytes[0..<4]))) && \(byteMethod)(at: 4) == \(formatByteHex(bytes[4]))"
+                "\(matchesPrefix)4(\(baseOffset), \(formatByteList(bytes[0..<4]))) && \(byteMethod)(at: \(baseOffset + 4)) == \(formatByteHex(bytes[4]))"
         case 6...7:
             return
-                "\(matchesPrefix)4(0, \(formatByteList(bytes[0..<4]))) && \(matchesPrefix)4(\(len - 4), \(formatByteList(bytes[(len - 4)..<len])))"
-        case 8: return "\(matchesPrefix)8(0, \(formatByteList(bytes[0..<8])))"
+                "\(matchesPrefix)4(\(baseOffset), \(formatByteList(bytes[0..<4]))) && \(matchesPrefix)4(\(baseOffset + len - 4), \(formatByteList(bytes[(len - 4)..<len])))"
+        case 8: return "\(matchesPrefix)8(\(baseOffset), \(formatByteList(bytes[0..<8])))"
         default:
             var parts: [String] = []
             var off = 0
             while off + 8 <= len {
-                parts.append("\(matchesPrefix)8(\(off), \(formatByteList(bytes[off..<(off + 8)])))")
+                parts.append(
+                    "\(matchesPrefix)8(\(baseOffset + off), \(formatByteList(bytes[off..<(off + 8)])))"
+                )
                 off += 8
             }
             if off < len {
                 let rem = len - off
                 if rem == 1 {
-                    parts.append("\(byteMethod)(at: \(off)) == \(formatByteHex(bytes[off]))")
+                    parts.append(
+                        "\(byteMethod)(at: \(baseOffset + off)) == \(formatByteHex(bytes[off]))"
+                    )
                 } else if rem == 2 {
-                    parts.append("\(matchesPrefix)2(\(off), \(formatByteList(bytes[off..<len])))")
+                    parts.append(
+                        "\(matchesPrefix)2(\(baseOffset + off), \(formatByteList(bytes[off..<len])))"
+                    )
                 } else if rem == 4 {
-                    parts.append("\(matchesPrefix)4(\(off), \(formatByteList(bytes[off..<len])))")
+                    parts.append(
+                        "\(matchesPrefix)4(\(baseOffset + off), \(formatByteList(bytes[off..<len])))"
+                    )
                 } else {
                     parts.append(
-                        "\(matchesPrefix)8(\(len - 8), \(formatByteList(bytes[(len - 8)..<len])))"
+                        "\(matchesPrefix)8(\(baseOffset + len - 8), \(formatByteList(bytes[(len - 8)..<len])))"
                     )
                 }
             }

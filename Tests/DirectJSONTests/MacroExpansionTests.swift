@@ -62,8 +62,8 @@ struct MacroExpansionTests {
                     @inline(__always)
                     nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
                         try parser.expectObjectStart()
-                        guard parser.prepareSpeculativeKey(minLength: 18) && parser.curMatches8(0, 0x22, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72) && parser.curMatches8(8, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) && parser.curMatches2(16, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, 0, nil, nil, nil)
+                        guard parser.prepareFirstSpeculativeKey(minLength: 18) && parser.curMatches8(0, 0x22, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72) && parser.curMatches8(8, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) && parser.curMatches2(16, 0x22, 0x3A) else {
+                            self = try Self(_directJSONUnordered: &parser)
                             return
                         }
                         parser.advanceCur(by: 18)
@@ -103,42 +103,79 @@ struct MacroExpansionTests {
                         var __dj_v1 = __dj_p1
                         var __dj_v2 = __dj_p2
                         var __dj_enterLoop = true
-                        if __dj_state == 0 {
-                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
-                        } else if __dj_state == 1 {
-                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
+                        if __dj_state == 1 {
+                            __dj_enterLoop = try parser.advanceToNextKeyOrObjectEndCold()
+                        } else {
+                            try parser.prepareKeyStart()
                         }
                         if __dj_enterLoop {
                             while true {
-                                let __dj_key = try parser.readKeySliceAndColon()
-                                __dj_match: do {
-                                    switch __dj_key.count {
-                                    case 15:
-                                        switch __dj_key.byte(at: 5) {
-                                        case 0x63: // 'c'
-                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && __dj_key.matches8(7, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                                __dj_v0 = try parser.parseInt()
-                                                break __dj_match
-                                            }
-                                        case 0x64: // 'd'
-                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && __dj_key.matches8(7, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                                __dj_v2 = try parser.parseInt()
-                                                break __dj_match
-                                            }
-                                        case 0x75: // 'u'
-                                            if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && __dj_key.matches8(7, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
-                                                __dj_v1 = try parser.parseInt()
-                                                break __dj_match
-                                            }
-                                        default:
-                                            break
+                                var __dj_field = -1
+                                if parser.remainingBytes >= 17 {
+                                    switch parser.curByte(at: 6) {
+                                    case 0x63: // 'c'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && parser.curMatches8(9, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 0
+                                        }
+                                    case 0x64: // 'd'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && parser.curMatches8(9, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 2
+                                        }
+                                    case 0x75: // 'u'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && parser.curMatches8(9, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 1
                                         }
                                     default:
                                         break
                                     }
-                                    try parser.skipValue()
                                 }
-                                if !(try parser.expectCommaOrObjectEnd()) {
+                                if __dj_field < 0 {
+                                    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: 0x20000010000000)
+                                    if __dj_sr == 0 {
+                                        break
+                                    }
+                                    if __dj_sr == 1 {
+                                        continue
+                                    }
+                                    let __dj_key = try parser.readFallbackKeyAndColonSlow()
+                                    if __dj_key.hasEscape {
+                                        switch __dj_key.count {
+                                        case 15:
+                                            switch __dj_key.byte(at: 5) {
+                                            case 0x63: // 'c'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && __dj_key.matches8(7, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 0
+                                                }
+                                            case 0x64: // 'd'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && __dj_key.matches8(7, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 2
+                                                }
+                                            case 0x75: // 'u'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && __dj_key.matches8(7, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 1
+                                                }
+                                            default:
+                                                break
+                                            }
+                                        default:
+                                            break
+                                        }
+                                    }
+                                }
+                                switch __dj_field {
+                                case 0:
+                                    __dj_v0 = try parser.parseInt()
+                                case 1:
+                                    __dj_v1 = try parser.parseInt()
+                                case 2:
+                                    __dj_v2 = try parser.parseInt()
+                                default:
+                                    try parser.skipValueSlow()
+                                }
+                                if !(try parser.advanceToNextKeyOrObjectEnd()) {
                                     break
                                 }
                             }
@@ -146,14 +183,106 @@ struct MacroExpansionTests {
                         guard let __dj_val0 = __dj_v0 else {
                             try _DirectJSONRuntime.failMissingField("user_created_at")
                         }
-                        self.user_created_at = __dj_val0
                         guard let __dj_val1 = __dj_v1 else {
                             try _DirectJSONRuntime.failMissingField("user_updated_at")
                         }
-                        self.user_updated_at = __dj_val1
                         guard let __dj_val2 = __dj_v2 else {
                             try _DirectJSONRuntime.failMissingField("user_deleted_at")
                         }
+                        self.user_created_at = __dj_val0
+                        self.user_updated_at = __dj_val1
+                        self.user_deleted_at = __dj_val2
+                    }
+
+                    @inline(never)
+                    private nonisolated init(_directJSONUnordered parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                        var __dj_v0: (Int)? = nil
+                        var __dj_v1: (Int)? = nil
+                        var __dj_v2: (Int)? = nil
+                        if !parser.consumeObjectEndAtCurrent() {
+                            try parser.expectQuoteAtCurrent()
+                            while true {
+                                var __dj_field = -1
+                                if parser.remainingBytes >= 17 {
+                                    switch parser.curByte(at: 6) {
+                                    case 0x63: // 'c'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && parser.curMatches8(9, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 0
+                                        }
+                                    case 0x64: // 'd'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && parser.curMatches8(9, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 2
+                                        }
+                                    case 0x75: // 'u'
+                                        if parser.curMatches8(1, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && parser.curMatches8(9, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74, 0x22) {
+                                            try parser.consumeColonAfterKey(offset: 17)
+                                            __dj_field = 1
+                                        }
+                                    default:
+                                        break
+                                    }
+                                }
+                                if __dj_field < 0 {
+                                    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: 0x20000010000000)
+                                    if __dj_sr == 0 {
+                                        break
+                                    }
+                                    if __dj_sr == 1 {
+                                        continue
+                                    }
+                                    let __dj_key = try parser.readFallbackKeyAndColonSlow()
+                                    if __dj_key.hasEscape {
+                                        switch __dj_key.count {
+                                        case 15:
+                                            switch __dj_key.byte(at: 5) {
+                                            case 0x63: // 'c'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x63, 0x72, 0x65) && __dj_key.matches8(7, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 0
+                                                }
+                                            case 0x64: // 'd'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x64, 0x65, 0x6C) && __dj_key.matches8(7, 0x6C, 0x65, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 2
+                                                }
+                                            case 0x75: // 'u'
+                                                if __dj_key.matches8(0, 0x75, 0x73, 0x65, 0x72, 0x5F, 0x75, 0x70, 0x64) && __dj_key.matches8(7, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5F, 0x61, 0x74) {
+                                                    __dj_field = 1
+                                                }
+                                            default:
+                                                break
+                                            }
+                                        default:
+                                            break
+                                        }
+                                    }
+                                }
+                                switch __dj_field {
+                                case 0:
+                                    __dj_v0 = try parser.parseInt()
+                                case 1:
+                                    __dj_v1 = try parser.parseInt()
+                                case 2:
+                                    __dj_v2 = try parser.parseInt()
+                                default:
+                                    try parser.skipValueSlow()
+                                }
+                                if !(try parser.advanceToNextKeyOrObjectEnd()) {
+                                    break
+                                }
+                            }
+                        }
+                        guard let __dj_val0 = __dj_v0 else {
+                            try _DirectJSONRuntime.failMissingField("user_created_at")
+                        }
+                        guard let __dj_val1 = __dj_v1 else {
+                            try _DirectJSONRuntime.failMissingField("user_updated_at")
+                        }
+                        guard let __dj_val2 = __dj_v2 else {
+                            try _DirectJSONRuntime.failMissingField("user_deleted_at")
+                        }
+                        self.user_created_at = __dj_val0
+                        self.user_updated_at = __dj_val1
                         self.user_deleted_at = __dj_val2
                     }
 
@@ -379,7 +508,7 @@ struct MacroExpansionTests {
                         let __dj_p: _DirectJSONPartial
                         let __dj_st: UInt8
                         __dj_fast: do {
-                            guard parser.prepareSpeculativeKey(minLength: 10) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x69, 0x64) && parser.curMatches2(8, 0x22, 0x3A) else {
+                            guard parser.prepareFirstSpeculativeKey(minLength: 10) && parser.curMatches8(0, 0x22, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x69, 0x64) && parser.curMatches2(8, 0x22, 0x3A) else {
                                 __dj_st = 0
                                 __dj_p = _DirectJSONPartial(__dj_witness: parser._witness)
                                 break __dj_fast
@@ -432,38 +561,78 @@ struct MacroExpansionTests {
                         var __dj_p = __dj_partial
                         var __dj_enterLoop = true
                         if __dj_state == 0 {
-                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
+                            if parser.consumeObjectEndAtCurrent() {
+                                __dj_enterLoop = false
+                            } else {
+                                try parser.expectQuoteAtCurrent()
+                            }
                         } else if __dj_state == 1 {
-                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
+                            __dj_enterLoop = try parser.advanceToNextKeyOrObjectEndCold()
+                        } else {
+                            try parser.prepareKeyStart()
                         }
                         if __dj_enterLoop {
                             while true {
-                                parser.skipWhitespace()
                                 let __dj_keyOffset = parser.currentOffset
-                                let __dj_key = try parser.readKeySliceAndColon()
-                                __dj_match: do {
-                                    switch __dj_key.count {
-                                    case 4:
-                                        if __dj_key.matches4(0, 0x6E, 0x61, 0x6D, 0x65) {
-                                            __dj_p.v1 = try parser.parseStringSlice()
-                                            break __dj_match
+                                var __dj_field = -1
+                                if parser.remainingBytes >= 6 {
+                                    switch parser.curByte(at: 1) {
+                                    case 0x69: // 'i'
+                                        if parser.remainingBytes >= 9 {
+                                            switch parser.curByte(at: 6) {
+                                            case 0x69: // 'i'
+                                                if parser.curMatches8(1, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x69, 0x64, 0x22) {
+                                                    try parser.consumeColonAfterKey(offset: 9)
+                                                    __dj_field = 0
+                                                }
+                                            case 0x6E: // 'n'
+                                                if parser.remainingBytes >= 11 && parser.curMatches8(1, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61, 0x6D) && parser.curMatches2(9, 0x65, 0x22) {
+                                                    try parser.consumeColonAfterKey(offset: 11)
+                                                    __dj_field = 1
+                                                }
+                                            default:
+                                                break
+                                            }
                                         }
-                                    case 7:
-                                        if __dj_key.matches4(0, 0x69, 0x74, 0x65, 0x6D) && __dj_key.matches4(3, 0x6D, 0x5F, 0x69, 0x64) {
-                                            __dj_p.v0 = try parser.parseInt()
-                                            break __dj_match
-                                        }
-                                    case 9:
-                                        if __dj_key.matches8(0, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61, 0x6D) && __dj_key.byte(at: 8) == 0x65 {
-                                            __dj_p.v1 = try parser.parseStringSlice()
-                                            break __dj_match
+                                    case 0x6E: // 'n'
+                                        if parser.curMatches4(1, 0x6E, 0x61, 0x6D, 0x65) && parser.curByte(at: 5) == 0x22 {
+                                            try parser.consumeColonAfterKey(offset: 6)
+                                            __dj_field = 1
                                         }
                                     default:
                                         break
                                     }
+                                }
+                                if __dj_field < 0 {
+                                    let __dj_key = try parser.skipOrReadEscapedKeyAndColon()
+                                    if __dj_key.hasEscape {
+                                        switch __dj_key.count {
+                                        case 4:
+                                            if __dj_key.matches4(0, 0x6E, 0x61, 0x6D, 0x65) {
+                                                __dj_field = 1
+                                            }
+                                        case 7:
+                                            if __dj_key.matches4(0, 0x69, 0x74, 0x65, 0x6D) && __dj_key.matches4(3, 0x6D, 0x5F, 0x69, 0x64) {
+                                                __dj_field = 0
+                                            }
+                                        case 9:
+                                            if __dj_key.matches8(0, 0x69, 0x74, 0x65, 0x6D, 0x5F, 0x6E, 0x61, 0x6D) && __dj_key.byte(at: 8) == 0x65 {
+                                                __dj_field = 1
+                                            }
+                                        default:
+                                            break
+                                        }
+                                    }
+                                }
+                                switch __dj_field {
+                                case 0:
+                                    __dj_p.v0 = try parser.parseInt()
+                                case 1:
+                                    __dj_p.v1 = try parser.parseStringSlice()
+                                default:
                                     try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)
                                 }
-                                if !(try parser.expectCommaOrObjectEnd()) {
+                                if !(try parser.advanceToNextKeyOrObjectEnd()) {
                                     break
                                 }
                             }
@@ -471,10 +640,10 @@ struct MacroExpansionTests {
                         guard let __dj_val0 = __dj_p.v0 else {
                             try _DirectJSONRuntime.failMissingField("item_id")
                         }
-                        self.itemId = __dj_val0
                         guard let __dj_val1 = __dj_p.v1 else {
                             try _DirectJSONRuntime.failMissingField("item_name")
                         }
+                        self.itemId = __dj_val0
                         self.itemName = __dj_val1
                     }
                 }
@@ -764,8 +933,8 @@ struct MacroExpansionTests {
                     @inline(__always)
                     nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
                         try parser.expectObjectStart()
-                        guard parser.prepareSpeculativeKey(minLength: 7) && parser.curMatches4(0, 0x22, 0x63, 0x6F, 0x64) && parser.curMatches4(3, 0x64, 0x65, 0x22, 0x3A) else {
-                            self = try Self(_directJSONResume: &parser, 0, nil)
+                        guard parser.prepareFirstSpeculativeKey(minLength: 7) && parser.curMatches4(0, 0x22, 0x63, 0x6F, 0x64) && parser.curMatches4(3, 0x64, 0x65, 0x22, 0x3A) else {
+                            self = try Self(_directJSONUnordered: &parser)
                             return
                         }
                         parser.advanceCur(by: 7)
@@ -786,31 +955,105 @@ struct MacroExpansionTests {
                     private nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_p0: (Int)?) throws(DirectJSONError) {
                         var __dj_v0 = __dj_p0
                         var __dj_enterLoop = true
-                        if __dj_state == 0 {
-                            __dj_enterLoop = !parser.consumeObjectEndIfPresent()
-                        } else if __dj_state == 1 {
-                            __dj_enterLoop = try parser.expectCommaOrObjectEnd()
+                        if __dj_state == 1 {
+                            __dj_enterLoop = try parser.advanceToNextKeyOrObjectEndCold()
+                        } else {
+                            try parser.prepareKeyStart()
                         }
                         if __dj_enterLoop {
                             while true {
-                                let __dj_key = try parser.readKeySliceAndColon()
-                                __dj_match: do {
-                                    switch __dj_key.count {
-                                    case 4:
-                                        if __dj_key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
-                                            do {
-                                                var __dj_tmp: (Int)? = nil;
-                                                try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &__dj_tmp);
-                                                __dj_v0 = __dj_tmp!
-                                            }
-                                            break __dj_match
-                                        }
-                                    default:
+                                var __dj_field = -1
+                                if parser.remainingBytes >= 6 {
+                                    if parser.curMatches4(1, 0x63, 0x6F, 0x64, 0x65) && parser.curByte(at: 5) == 0x22 {
+                                        try parser.consumeColonAfterKey(offset: 6)
+                                        __dj_field = 0
+                                    }
+                                }
+                                if __dj_field < 0 {
+                                    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: 0x810000000)
+                                    if __dj_sr == 0 {
                                         break
                                     }
-                                    try parser.skipValue()
+                                    if __dj_sr == 1 {
+                                        continue
+                                    }
+                                    let __dj_key = try parser.readFallbackKeyAndColonSlow()
+                                    if __dj_key.hasEscape {
+                                        switch __dj_key.count {
+                                        case 4:
+                                            if __dj_key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
+                                                __dj_field = 0
+                                            }
+                                        default:
+                                            break
+                                        }
+                                    }
                                 }
-                                if !(try parser.expectCommaOrObjectEnd()) {
+                                switch __dj_field {
+                                case 0:
+                                    do {
+                                        var __dj_tmp: (Int)? = nil;
+                                        try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &__dj_tmp);
+                                        __dj_v0 = __dj_tmp!
+                                    }
+                                default:
+                                    try parser.skipValueSlow()
+                                }
+                                if !(try parser.advanceToNextKeyOrObjectEnd()) {
+                                    break
+                                }
+                            }
+                        }
+                        guard let __dj_val0 = __dj_v0 else {
+                            try _DirectJSONRuntime.failMissingField("code")
+                        }
+                        self.code = __dj_val0
+                    }
+
+                    @inline(never)
+                    private nonisolated init(_directJSONUnordered parser: inout _DirectJSONParser) throws(DirectJSONError) {
+                        var __dj_v0: (Int)? = nil
+                        if !parser.consumeObjectEndAtCurrent() {
+                            try parser.expectQuoteAtCurrent()
+                            while true {
+                                var __dj_field = -1
+                                if parser.remainingBytes >= 6 {
+                                    if parser.curMatches4(1, 0x63, 0x6F, 0x64, 0x65) && parser.curByte(at: 5) == 0x22 {
+                                        try parser.consumeColonAfterKey(offset: 6)
+                                        __dj_field = 0
+                                    }
+                                }
+                                if __dj_field < 0 {
+                                    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: 0x810000000)
+                                    if __dj_sr == 0 {
+                                        break
+                                    }
+                                    if __dj_sr == 1 {
+                                        continue
+                                    }
+                                    let __dj_key = try parser.readFallbackKeyAndColonSlow()
+                                    if __dj_key.hasEscape {
+                                        switch __dj_key.count {
+                                        case 4:
+                                            if __dj_key.matches4(0, 0x63, 0x6F, 0x64, 0x65) {
+                                                __dj_field = 0
+                                            }
+                                        default:
+                                            break
+                                        }
+                                    }
+                                }
+                                switch __dj_field {
+                                case 0:
+                                    do {
+                                        var __dj_tmp: (Int)? = nil;
+                                        try _DirectJSONRuntime.decodeTransform(CodeTransform.self, from: &parser, into: &__dj_tmp);
+                                        __dj_v0 = __dj_tmp!
+                                    }
+                                default:
+                                    try parser.skipValueSlow()
+                                }
+                                if !(try parser.advanceToNextKeyOrObjectEnd()) {
                                     break
                                 }
                             }

@@ -376,8 +376,7 @@ public struct DirectJSONDecoder: Sendable {
             while true {
                 try body(try Element(from: &parser))
                 if parser.core.cold != nil { parser.resetArena() }
-                if parser.consumeArrayEndIfPresent() { break }
-                try parser.expectComma()
+                if !(try parser.expectCommaOrArrayEnd()) { break }
             }
         }
         try parser.expectEOF()

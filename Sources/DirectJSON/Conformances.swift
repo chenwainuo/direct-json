@@ -430,16 +430,14 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
             if let firstElement { output.append(firstElement) }
             while output.freeCapacity > 0 {
                 output.append(try Element(from: &parser))
-                if parser.consumeArrayEndIfPresent() { return }
-                try parser.expectComma()
+                if !(try parser.expectCommaOrArrayEnd()) { return }
             }
             hasMore = true
         }
         if hasMore {
             while true {
                 try result.append(Element(from: &parser))
-                if parser.consumeArrayEndIfPresent() { break }
-                try parser.expectComma()
+                if !(try parser.expectCommaOrArrayEnd()) { break }
             }
         }
         return result
@@ -450,22 +448,20 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
     static func _directJSONDecodeAdaptive(from parser: inout _DirectJSONParser)
         throws(DirectJSONError) -> [Element]
     {
+        if parser.nestingDepth > 2 {
+            return try _directJSONDecodeElements(from: &parser, capacity: 8, firstElement: nil)
+        }
         let elemStart = parser.currentOffset
         let first = try Element(from: &parser)
-        if parser.consumeArrayEndIfPresent() { return [first] }
-        try parser.expectComma()
+        if !(try parser.expectCommaOrArrayEnd()) { return [first] }
         let firstBytes = Swift.max(2, parser.currentOffset &- elemStart)
-        let hint: Int
-        if parser.nestingDepth == 1 {
-            let est = parser.remainingBytes / firstBytes
-            let maxCap = _directJSONMaxPreallocCount(
-                remainingBytes: parser.remainingBytes,
-                stride: MemoryLayout<Element>.stride
-            )
-            hint = Swift.min(Swift.min(65_536, maxCap), Swift.max(4, est &+ (est &>> 3) &+ 2))
-        } else {
-            hint = 8
-        }
+        let est = parser.remainingBytes / firstBytes
+        let maxCap = _directJSONMaxPreallocCount(
+            remainingBytes: parser.remainingBytes,
+            stride: MemoryLayout<Element>.stride
+        )
+        let capLimit = parser.nestingDepth == 1 ? 65_536 : 64
+        let hint = Swift.min(Swift.min(capLimit, maxCap), Swift.max(4, est &+ (est &>> 3) &+ 2))
         return try _directJSONDecodeElements(from: &parser, capacity: hint, firstElement: first)
     }
 
