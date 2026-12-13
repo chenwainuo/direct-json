@@ -1,0 +1,3 @@
+[submodule "Benchmarks/GlazeBench/glaze"]
+	path = Benchmarks/GlazeBench/glaze
+	url = https://github.com/stephenberry/glaze.git

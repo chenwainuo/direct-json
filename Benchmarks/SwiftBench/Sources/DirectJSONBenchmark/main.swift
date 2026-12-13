@@ -695,9 +695,13 @@ if let flagIdx = CommandLine.arguments.firstIndex(of: "--dump-fixtures"),
     try smallPayload.write(to: outDir.appendingPathComponent("small.json"))
     try sharedPrefixPayload.write(to: outDir.appendingPathComponent("shared_prefix.json"))
     try mediumFeedPayload.write(to: outDir.appendingPathComponent("medium_feed.json"))
+    try BenchPayloads.prettyMediumFeed.write(to: outDir.appendingPathComponent("pretty_medium_feed.json"))
+    try BenchPayloads.reversedMediumFeed.write(to: outDir.appendingPathComponent("reversed_medium_feed.json"))
     try largeArrayPayload.write(to: outDir.appendingPathComponent("large_array.json"))
     try sparsePayload.write(to: outDir.appendingPathComponent("sparse.json"))
-    print("Dumped 5 JSON fixtures to \(outDir.path)")
+    try BenchPayloads.makeLargeArrayPayload(count: 50_000).write(to: outDir.appendingPathComponent("large_array_50k.json"))
+    try BenchPayloads.makeSparsePayload(count: 15_000).write(to: outDir.appendingPathComponent("sparse_15k.json"))
+    print("Dumped 9 JSON fixtures to \(outDir.path)")
     exit(0)
 }
 

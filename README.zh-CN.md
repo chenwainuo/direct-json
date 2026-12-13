@@ -4,7 +4,7 @@
 
 > **实验性玩具项目（Toy Project）**：DirectJSON 是一个个人实验与性能探索项目，用于验证 Swift 宏编译期代码特化配合 Swift 6.4 底层系统原语（`Span`、`RawSpan`、`OutputSpan`、`UTF8Span`、`~Copyable`、`~Escapable`、`InlineArray`）在 Apple Silicon 上能将 JSON 编解码推到怎样的极限。该项目**并非面向生产环境**，详见[权衡与局限](#权衡与局限)。
 
-**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准与美化/乱序 Owned 负载下均达到 **14x–53x 对比 `Codable`**、**4.8x–7.8x 对比 `swift-serialization`**，在全部 7 项解码与 4 项编码基准上超越 **C `yyjson 0.13.0`** → Swift Struct，并在全部基准项上超越 Rust **`sonic-rs`**），刻意在二进制体积、编译速度与格式通用性上做出了取舍。
+**DirectJSON** 是一个**性能优先**、基于 **Swift 6.4** 宏驱动的 JSON 编解码库，为了极致吞吐量（标准与美化/乱序 Owned 负载下均达到 **14x–53x 对比 `Codable`**、**4.8x–7.8x 对比 `swift-serialization`**，在全部 7 项解码与 4 项编码基准上超越 **C `yyjson 0.13.0`** → Swift Struct，在全部基准项上超越 Rust **`sonic-rs`**，并在 Owned/零拷贝解码、多对象编码与峰值物理内存上与 C++23 **`glaze 9.1.0`** 分庭抗礼乃至全面领先），刻意在二进制体积、编译速度与格式通用性上做出了取舍。
 
 不同于先构造中间 AST 树或通过运行时 `CodingKey` 字典分发的传统做法，`@DirectJSON` 会在编译期为**每一个**标注的 `struct` 和 `enum` 单独生成量身定制的 UTF-8 解析与序列化代码。
 
@@ -23,36 +23,38 @@
 
 ## 性能基准（Release 模式，Apple Silicon）
 
-以下数据均在 Apple Silicon（`arm64-apple-darwin`）实测，对比 `Codable`（`JSONDecoder` / `JSONEncoder`）、[`swift-serialization`](https://github.com/swiftlang/swift-serialization) 与 Rust `sonic-rs 0.5.12`（`-C target-cpu=native`）。表中所有倍率均以 **`Codable`（`1.0x`）** 为基准：
+以下数据均在 Apple Silicon（`arm64-apple-darwin`）实测，对比 `Codable`（`JSONDecoder` / `JSONEncoder`）、[`swift-serialization`](https://github.com/swiftlang/swift-serialization)、C++23 [`glaze 9.1.0`](https://github.com/stephenberry/glaze)（`-std=c++23 -O3 -mcpu=native -DNDEBUG`，NEON64/NEON）与 Rust `sonic-rs 0.5.12`（`-C target-cpu=native`）。表中所有倍率均以 **`Codable`（`1.0x`）** 为基准：
 
 ### 解码吞吐（越高越好）
 
-| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | sonic-rs (Rust) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 633 MB/s<br>(10.4x) |
-| **Shared-Prefix**<br>(16 keys) | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | **2393 MB/s**<br>**(29.8x)** | 1005 MB/s<br>(12.6x) |
-| **Nested Feed** | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 MB/s**<br>**(31.4x)** | 551 MB/s<br>(12.8x) |
-| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 MB/s**<br>**(24.8x)** | 747 MB/s<br>(12.7x) |
-| **Sparse Projection**<br>(1.5k) | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 MB/s**<br>**(14.3x)** | 745 MB/s<br>(6.0x) |
+| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON** | glaze 9.1.0 (C++23) | sonic-rs (Rust) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 1843 MB/s<br>(30.2x) | 633 MB/s<br>(10.4x) |
+| **Shared-Prefix**<br>(16 keys) | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | 2393 MB/s<br>(29.8x) | **2578 MB/s**<br>**(32.2x)** | 1005 MB/s<br>(12.6x) |
+| **Nested Feed** | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 MB/s**<br>**(31.4x)** | 1076 MB/s<br>(25.0x) | 551 MB/s<br>(12.8x) |
+| **Large Array**<br>(5k items) | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 MB/s**<br>**(24.8x)** | 1322 MB/s<br>(22.4x) | 747 MB/s<br>(12.7x) |
+| **Sparse Projection**<br>(1.5k) | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 MB/s**<br>**(14.3x)** | 1296 / 1776\* MB/s<br>(10.5x / 14.3x\*) | 745 MB/s<br>(6.0x) |
+
+*\*`glaze` `1296 MB/s` 开启了 `validate_skipped: true`（完整校验，对应 DirectJSON 默认严格跳过）；`1776 MB/s` 为 Glaze 默认结构化跳过（`validate_skipped: false`，对应 DirectJSON `fastSkipUnknownValues: true` 流式 `2177 MB/s`）。*
 
 ### 编码吞吐（越高越好）
 
-| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | sonic-rs (Rust, `to_vec`) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Small Struct** | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | **1318 MB/s**<br>**(25.5x)** | 1142 MB/s<br>(22.0x) |
-| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | 1302 MB/s<br>(20.0x) |
-| **Nested Feed** | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | 1160 MB/s<br>(27.6x) |
-| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | 1435 MB/s<br>(25.6x) |
+| 基准项 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`Data`)** | glaze 9.1.0 (C++23, `std::string`) | sonic-rs (Rust, `to_vec`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | 1318 MB/s<br>(25.5x) | **1705 MB/s**<br>**(32.8x)** | 1142 MB/s<br>(22.0x) |
+| **Shared-Prefix**<br>(16 keys) | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | 2185 MB/s<br>(33.6x) | 1302 MB/s<br>(20.0x) |
+| **Nested Feed** | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | 1478 MB/s<br>(35.2x) | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | 1894 MB/s<br>(33.8x) | 1435 MB/s<br>(25.6x) |
 
 ### 峰值物理内存占用（越低越好）
 
-| 测试负载 | Codable | yyjson (C → Struct) | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **解码大数组**<br>（`50k` 项，`5.68 MB`） | 25.61 MB | 21.09 MB | 13.05 MB<br>*(省 2.0x)* | **6.95 MB**<br>*(省 3.7x / 3.0x)* | **16.0 KB** |
-| **解码稀疏投影**<br>（`15k` 项，`7.61 MB`） | 20.91 MB | 21.59 MB | 2.34 MB<br>*(省 8.9x)* | **1.55 MB**<br>*(省 13.5x / 13.9x)* | **16.0 KB** |
-| **编码大数组**<br>（`50k` 项 → `5.68 MB`） | 34.30 MB | 21.05 MB | 18.33 MB<br>*(省 1.9x)* | **5.72 MB**<br>*(省 6.0x / 3.7x)* | — |
+| 测试负载 | Codable (`1.0x`) | swift-serialization | **DirectJSON (Owned)** | **DirectJSON (Stream)** | glaze 9.1.0 (C++ Owned) | yyjson (C → Struct) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **解码大数组**<br>（`50k` 项，`5.68 MB`） | 25.61 MB | 13.05 MB<br>*(省 2.0x)* | **6.95 MB**<br>*(省 3.7x)* | **16.0 KB** | 11.28 MB<br>*(省 2.3x)* | 21.09 MB<br>*(省 1.2x)* |
+| **解码稀疏投影**<br>（`15k` 项，`7.61 MB`） | 20.91 MB | 2.34 MB<br>*(省 8.9x)* | **1.55 MB**<br>*(省 13.5x)* | **16.0 KB** | **1.53 MB**<br>*(省 13.7x)* | 21.59 MB<br>*(1.0x)* |
+| **编码大数组**<br>（`50k` 项 → `5.68 MB`） | 34.30 MB | 18.33 MB<br>*(省 1.9x)* | **5.72 MB**<br>*(省 6.0x)* | — | 9.69 MB<br>*(省 3.5x)* | 21.05 MB<br>*(省 1.6x)* |
 
-与 `yyjson 0.13.0` (C) 同机实测对比、零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` 编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见下方[基准详情说明](#基准详情说明)。
+与 `glaze 9.1.0` (C++23) 和 `yyjson 0.13.0` (C) 同机实测正面对决、零拷贝视图（`ZC Array` / `Stream`）、`[UInt8]` / `Span` / 复用缓冲编码模式、堆分配与活跃块数详情、数组预分配策略对比（`adaptive` vs `exactPrescan`）、美化/乱序/`stringInterning` 负载、公平性说明与复现命令请参见下方[基准详情说明](#基准详情说明)。
 
 ---
 
@@ -80,6 +82,7 @@
 
 以下全部数据在同一台 **Apple Silicon（`arm64-apple-darwin`）** 机器上基于完全一致的测试集（`Benchmarks/fixtures/*.json`）实测：
 
+- **C++23 基线**：[`glaze 9.1.0`](https://github.com/stephenberry/glaze)（`Benchmarks/GlazeBench`，git submodule），Apple Clang 21 以 `-std=c++23 -O3 -mcpu=native -DNDEBUG` 编译（启用 `NEON64` UTF-8 校验与结构跳过、`NEON` 字符串转义与浮点输出），使用原生编译期聚合反射直出 C++ 结构体（`std::string` Owned 与 `std::string_view` Zero-Copy），并内置同口径的 Darwin `TASK_VM_INFO` / `malloc_zone_statistics` 隔离进程内存探针
 - **Rust 基线**：`sonic-rs 0.5.12`（`serde` + NEON），Release 模式 `-C target-cpu=native` 编译
 - **C 基线**：[`yyjson 0.13.0`](https://github.com/ibireme/yyjson) 通过 SwiftPM 直接集成在 `Benchmarks/SwiftBench` 中（含纯 DOM 的 `yyjson_read` / `yyjson_write`，以及使用最快有序迭代器 `yyjson_obj_iter_getn` + 同款 Swift 6.4 `UTF8Span` 构造的 Swift 结构体映射与 `yyjson_mut_doc` 编码）
 - **Swift 基线**：`Codable`（`JSONDecoder` / `JSONEncoder`）与 [`swift-serialization`](https://github.com/swiftlang/swift-serialization)（`main`）
@@ -89,24 +92,63 @@
 
 ### 完整解码吞吐（Owned / Zero-Copy / Stream）
 
-| 基准项 | 体积 | Codable (`1.0x`) | swift-serialization | **DirectJSON (Owned / ZC Array / Stream)** | sonic-rs (Rust, Owned / ZC) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.21 KB | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 633 MB/s<br>(10.4x) |
-| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | **2393 MB/s**<br>**(29.8x)** | 1005 MB/s<br>(12.6x) |
-| **Nested Feed** | 13.78 KB | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 / 1760 MB/s**<br>**(31.4x / 40.9x)** | 551 / 640 MB/s<br>(12.8x / 14.9x) |
-| **Large Array**<br>(5k items) | 572 KB | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 / 3730 / 3751 MB/s**<br>**(24.8x / 63.2x / 63.6x)** | 747 / 929 MB/s<br>(12.7x / 15.7x) |
-| **Sparse Projection**<br>(1.5k) | 775 KB | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 / 1977 / 2177\* MB/s**<br>**(14.3x / 15.9x / 17.6x)** | 745 / 783 MB/s<br>(6.0x / 6.3x) |
+| 基准项 | 体积 | Codable (`1.0x`) | swift-serialization | **DirectJSON (Owned / ZC Array / Stream)** | glaze 9.1.0 (C++23, Owned / ZC) | sonic-rs (Rust, Owned / ZC) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 0.21 KB | 61 MB/s<br>(1.0x) | 348 MB/s<br>(5.7x) | **2310 MB/s**<br>**(37.7x)** | 1843 MB/s<br>(30.2x) | 633 MB/s<br>(10.4x) |
+| **Shared-Prefix**<br>(16 keys) | 0.49 KB | 80 MB/s<br>(1.0x) | 309 MB/s<br>(3.8x) | 2393 MB/s<br>(29.8x) | **2578 MB/s**<br>**(32.2x)** | 1005 MB/s<br>(12.6x) |
+| **Nested Feed** | 13.78 KB | 43 MB/s<br>(1.0x) | 215 MB/s<br>(4.9x) | **1361 / 1760 MB/s**<br>**(31.4x / 40.9x)** | 1076 / 1098 MB/s<br>(25.0x / 25.5x) | 551 / 640 MB/s<br>(12.8x / 14.9x) |
+| **Large Array**<br>(5k items) | 572 KB | 59 MB/s<br>(1.0x) | 292 MB/s<br>(5.0x) | **1460 / 3730 / 3751 MB/s**<br>**(24.8x / 63.2x / 63.6x)** | 1322 / 1744 MB/s<br>(22.4x / 29.6x) | 747 / 929 MB/s<br>(12.7x / 15.7x) |
+| **Sparse Projection**<br>(1.5k) | 775 KB | 124 MB/s<br>(1.0x) | 369 MB/s<br>(3.0x) | **1780 / 1977 / 2177\* MB/s**<br>**(14.3x / 15.9x / 17.6x)** | 1776\* / 1786\* MB/s<br>(14.3x / 14.4x) | 745 / 783 MB/s<br>(6.0x / 6.3x) |
 
-*\*`2177 MB/s` 开启了 `fastSkipUnknownValues: true`（64 字节 NEON bitmask 跳过），对比严格跳过 `1986 MB/s`（`1.10x`）。*
+*\*`DirectJSON` `2177 MB/s` 开启了 `fastSkipUnknownValues: true`（64 字节 NEON bitmask 跳过），对比严格跳过 `1986 MB/s`（`1.10x`）。`glaze` `1776 / 1786 MB/s` 为其默认结构化跳过（`validate_skipped: false`）；开启 `validate_skipped: true` 严格跳过后为 `1296 / 1284 MB/s`。*
 
 ### 完整编码吞吐（`Data` / `[UInt8]` / `Span`）
 
-| 基准项 | 体积 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`encode -> Data`)** | **DirectJSON (`encodeToBytes`)** | **DirectJSON (`withEncodedSpan`)** | sonic-rs (Rust, `to_vec`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Small Struct** | 0.16 KB | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | **1318 MB/s**<br>**(25.5x)** | **1444 MB/s**<br>**(27.8x)** | **4620 MB/s**<br>**(88.8x)** | 1142 MB/s<br>(22.0x) |
-| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | **2256 MB/s**<br>**(34.8x)** | **2524 MB/s**<br>**(38.8x)** | **5567 MB/s**<br>**(85.6x)** | 1302 MB/s<br>(20.0x) |
-| **Nested Feed** | 13.78 KB | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | **2407 MB/s**<br>**(57.3x)** | **2516 MB/s**<br>**(59.9x)** | 1160 MB/s<br>(27.6x) |
-| **Large Array**<br>(5k items) | 572 KB | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | **3184 MB/s**<br>**(56.9x)** | **2954 MB/s**<br>**(52.8x)** | 1435 MB/s<br>(25.6x) |
+| 基准项 | 体积 | Codable (`1.0x`) | swift-serialization | **DirectJSON (`encode -> Data`)** | **DirectJSON (`encodeToBytes`)** | **DirectJSON (`withEncodedSpan`)** | glaze 9.1.0 (C++23, Fresh / Reused) | sonic-rs (Rust, `to_vec`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 0.16 KB | 52 MB/s<br>(1.0x) | 223 MB/s<br>(4.3x) | 1318 MB/s<br>(25.5x) | 1444 MB/s<br>(27.8x) | **4620 MB/s**<br>**(88.8x)** | 1705 / 2289 MB/s<br>(32.8x / 44.0x) | 1142 MB/s<br>(22.0x) |
+| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 65 MB/s<br>(1.0x) | 304 MB/s<br>(4.7x) | 2256 MB/s<br>(34.8x) | 2524 MB/s<br>(38.8x) | **5567 MB/s**<br>**(85.6x)** | 2185 / 3420 MB/s<br>(33.6x / 52.6x) | 1302 MB/s<br>(20.0x) |
+| **Nested Feed** | 13.78 KB | 42 MB/s<br>(1.0x) | 336 MB/s<br>(8.0x) | **2395 MB/s**<br>**(52.9x)** | **2407 MB/s**<br>**(57.3x)** | **2516 MB/s**<br>**(59.9x)** | 1478 / 1551 MB/s<br>(35.2x / 36.9x) | 1160 MB/s<br>(27.6x) |
+| **Large Array**<br>(5k items) | 572 KB | 56 MB/s<br>(1.0x) | 455 MB/s<br>(8.1x) | **2939 MB/s**<br>**(46.5x)** | **3184 MB/s**<br>**(56.9x)** | **2954 MB/s**<br>**(52.8x)** | 1894 / 1962 MB/s<br>(33.8x / 35.0x) | 1435 MB/s<br>(25.6x) |
+
+### `glaze 9.1.0` (C++23) 正面对决
+
+[`glaze`](https://github.com/stephenberry/glaze) 是 DirectJSON 在 C++23 中理念最接近的对手：两者都通过编译期反射/代码生成直接解析到原生结构体，不构造中间 DOM。通过 `Benchmarks/GlazeBench` 以 Apple Clang 21（`-std=c++23 -O3 -mcpu=native -DNDEBUG`，`glz::simd_info`：`NEON64` UTF-8 校验与结构跳过、`NEON` 字符串转义与 `zmij` 浮点写入）在 `DirectJSONBenchmark` 导出的同一套测试集上实测。为保证同类口径对比，主表解码每次迭代都构造全新目标结构体/容器（与 DirectJSON、`yyjson`、`sonic-rs`、`Codable` 一致）；同时另行汇报 C++ 原地复用目标对象（`glz::read_json(reused, json)`）与显式输出 `null`（`skip_null_members = false`）编码模式。
+
+#### 解码：`glaze 9.1.0` (C++23) vs DirectJSON
+
+| 基准项 | 体积 | glaze (Owned, Fresh)<br>Default / Padded 16B | glaze (ZC `string_view`)<br>Fresh / 复用目标\* | **DirectJSON**<br>**Owned** | **DirectJSON**<br>**ZC View / Stream** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 0.21 KB | 1843 / 1876 MB/s | — | **2310 MB/s**<br>*(1.25x vs glaze)* | — |
+| **Shared-Prefix**<br>(16 keys) | 0.49 KB | **2578** / 2574 MB/s | — | 2393 MB/s<br>*(0.93x vs glaze)* | — |
+| **Nested Feed** | 13.78 KB | 1076 / 1092 MB/s | 1098 / 1463\* MB/s | **1361 MB/s**<br>*(1.26x vs glaze)* | **1760 MB/s**<br>*(1.60x vs glaze ZC)* |
+| **Large Array**<br>(5k items) | 572 KB | 1322 / 1322 MB/s | 1744 / 1879\* MB/s | **1460 MB/s**<br>*(1.10x vs glaze)* | **3730 / 3751 MB/s**<br>*(2.15x vs glaze ZC)* |
+| **Sparse Projection**<br>(1.5k, 严格跳过) | 775 KB | 1296 / 1298 MB/s | 1284 MB/s | **1780 MB/s**<br>*(1.37x vs glaze)* | **1977 / 1994 MB/s**<br>*(1.55x vs glaze ZC)* |
+| **Sparse Projection**<br>(1.5k, fastSkip) | 775 KB | 1776 / 1777 MB/s | 1786 / 1808\* MB/s | — | **2177 MB/s**<br>*(1.22x vs glaze ZC)* |
+| **Pretty Feed**<br>(`"key" : `) | 24.15 KB | 1659 / 1657 MB/s | — | **1697 MB/s**<br>*(1.02x vs glaze)* | — |
+| **Out-of-Order Feed** | 13.78 KB | **1095** / 1090 MB/s | — | 1058 MB/s<br>*(0.97x vs glaze)* | — |
+
+*\*C++ 原地复用目标对象（`glz::read_json(reused, json)`）跨迭代保留 `std::vector`/`std::string` 容量（第 1 次之后零扩容）；对 Owned 目标可达到 `1412 MB/s`（`Nested Feed`）、`1926 MB/s`（`Large Array`）与 `1808 MB/s`（`Sparse fastSkip`）。*
+
+#### 编码：`glaze 9.1.0` (C++23) vs DirectJSON
+
+| 基准项 | 体积 | glaze (Fresh `std::string`)<br>`skip_null` / `nulls` | glaze (Reused `std::string`)<br>`skip_null` / `nulls` | **DirectJSON**<br>**`Data` / `[UInt8]`** | **DirectJSON**<br>**`into:` / `withEncodedSpan`** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Small Struct** | 0.16 KB | **1705 / 1967 MB/s** | 2289 / 2883 MB/s | 1318 / 1444 MB/s | **2957 / 4620 MB/s**<br>*(Span 1.60x–2.02x vs Reused)* |
+| **Shared-Prefix**<br>(16 keys) | 0.39 KB | 2185 / 2182 MB/s | 3420 / 3445 MB/s | **2256 / 2524 MB/s** | **4126 / 5567 MB/s**<br>*(Span 1.62x vs Reused)* |
+| **Nested Feed** | 13.78 KB | 1478 / 1727 MB/s | 1551 / 1838 MB/s | **2395 / 2407 MB/s**<br>*(1.39x–1.62x vs Fresh)* | **2453 / 2516 MB/s**<br>*(1.37x–1.62x vs Reused)* |
+| **Large Array**<br>(5k items) | 572 KB | 1894 / 2160 MB/s | 1962 / 2339 MB/s | **2939 / 3184 MB/s**<br>*(1.36x–1.68x vs Fresh)* | **2932 / 2954 MB/s**<br>*(1.26x–1.51x vs Reused)* |
+
+> **与 `glaze 9.1.0` 对比的核心结论：**
+> - **DirectJSON 占优的场景**：
+>   - **标准键序解码与零拷贝视图**：DirectJSON 的标准顺序 SWAR 投机前缀匹配在有序负载上免去了哈希表查找（`Small Struct` `1.25x`、`Nested Feed` `1.26x`），同时首元素自适应预分配与 arena 支撑的 `JSONViewArray` 避开了 `std::vector` 2x 几何扩容抖动（`Nested Feed ZC` `1.60x`、`Large Array 5k ZC/Stream` **`2.15x`**，即便对比 Glaze 复用目标 ZC 仍领先 **`2.0x`**）。
+>   - **`Sparse Projection` 严格跳过与 NEON 快速跳过**：DirectJSON 默认严格跳过（`1780` Owned / `1994 MB/s` Stream）领先 Glaze `validate_skipped = true`（`1296` / `1284 MB/s`）达 **`1.37x–1.55x`**；开启 64B NEON `fastSkip` 后（`2177 MB/s`）也领先 Glaze 默认结构化跳过（`1786 MB/s`）达 **`1.22x`**。
+>   - **多对象编码与小对象栈缓冲编码**：前置 `estimatedJSONSize` 单次缓冲预算与融合键字面量存储，使 DirectJSON 在 `Nested Feed` 与 `Large Array` 上领先 Glaze 新分配编码 **`1.36x–1.68x`**（即便对比 Glaze 复用缓冲编码仍领先 **`1.26x–1.62x`**）；小对象上栈缓冲 `withEncodedSpan` 领先 Glaze 复用缓冲 **`1.6x–2.0x`**。
+>   - **峰值物理内存**：在 `50k` 大数组上，DirectJSON Owned 解码省 **`1.62x`** 峰值内存（`6.95 MB` vs `11.28 MB`）、零拷贝解码省 **`2.32x`**（`3.09 MB` vs `7.16 MB`）、编码省 **`1.69x–1.73x`**（`5.72 MB` vs `9.69–9.88 MB`），受益于免除 `std::vector`/`std::string` 2x 扩容峰值以及更紧凑的 Swift 结构体步长（`64 B` vs C++ `80 B`）。
+> - **`glaze 9.1.0` 占优或持平的场景**：
+>   - **键序无关的编译期完美哈希**：Glaze 在 `Shared-Prefix (16 keys)` 上领先（**`2578 MB/s`** vs `2393 MB/s`，`1.08x`，同时受益于 libc++ 22 字节 SSO 令 21 字节 `user_session_id` 免堆分配），并在 `Out-of-Order Feed` 上小幅领先（**`1095 MB/s`** vs `1058 MB/s`，`1.03x`），乱序输入对比有序输入几乎零衰减；`Pretty Feed` 两者基本持平（`1697` vs `1659 MB/s`）。
+>   - **小对象新分配编码与 C++ 原地复用**：返回新 `std::string` 在极小 `Small Struct` 上免去了 Swift `Data` 桥接开销（`1705–1967 MB/s` vs DirectJSON `1318–1444 MB/s`）；此外 C++ 调用方跨次原地复用目标对象时可消除每次 `std::vector`/`std::string` 堆分配（`Large Array` Owned 达 `1926 MB/s`）。
+>   - **生态与多格式成熟度**：Glaze 是面向生产的成熟 C++23 库，支持 JSON、BEVE、CBOR、MessagePack、TOML、YAML、CSV、NDJSON、JSON-RPC，并覆盖 x86-64 AVX2/AVX-512、ARM64 NEON 与 WASM SIMD。
 
 ### `yyjson 0.13.0` (C) 同进程正面对决
 
@@ -143,37 +185,42 @@
 
 | 基准项 | 体积 | 对比基线 / 模式 | **DirectJSON** | 说明 |
 | :--- | :---: | :--- | :---: | :--- |
-| **Pretty Feed** | 24.15 KB | Codable `74 MB/s (1.0x)`<br>swift-serialization `351 MB/s (4.7x)`<br>yyjson → Swift `1419 MB/s (19.2x)` | **1697 MB/s**<br>**(22.8x)** | Foundation `.prettyPrinted`（随机键序 + `"key" : ` + 2–10 空格缩进） |
-| **Out-of-Order Feed** | 13.78 KB | Codable `43 MB/s (1.0x)`<br>swift-serialization `214 MB/s (5.0x)`<br>yyjson → Swift `748 MB/s (17.4x)` | **1072 MB/s**<br>**(24.6x)** | 无参 `_directJSONUnordered` + 直读 `cur` 字节 Trie + 融合逗号/缩进步进 |
+| **Pretty Feed** | 24.15 KB | Codable `74 MB/s (1.0x)`<br>swift-serialization `351 MB/s (4.7x)`<br>yyjson → Swift `1419 MB/s (19.2x)`<br>glaze 9.1.0 `1659 MB/s (22.4x)` | **1697 MB/s**<br>**(22.8x)** | Foundation `.prettyPrinted`（随机键序 + `"key" : ` + 2–10 空格缩进） |
+| **Out-of-Order Feed** | 13.78 KB | Codable `43 MB/s (1.0x)`<br>swift-serialization `214 MB/s (5.0x)`<br>yyjson → Swift `748 MB/s (17.4x)`<br>glaze 9.1.0 **`1095 MB/s (25.5x)`** | 1072 MB/s<br>(24.6x) | 无参 `_directJSONUnordered` + 直读 `cur` 字节 Trie + 融合逗号/缩进步进 |
 | **Repeated-String Logs**<br>(5k) | 810.5 KB | `stringInterning: false` = `1018 MB/s` | **2503 MB/s**<br>*(`2.46x`)* | `stringInterning: true` 对 `>= 16 B` 字符串复用缓存 |
 | **Sparse Stream Skip**<br>(1.5k) | 775.0 KB | 严格跳过 = `1986 MB/s` | **2177 MB/s**<br>*(`1.10x`)* | `fastSkipUnknownValues: true`（64 字节 NEON + 寄存器驻留未知字段跳过） |
 
-### 内存占用详情（`Codable` vs `swift-serialization` vs `yyjson` vs `DirectJSON`）
+### 内存占用详情（`Codable` vs `swift-serialization` vs `yyjson` vs `glaze` vs `DirectJSON`）
 
-在隔离的 Release 子进程内通过 Darwin `TASK_VM_INFO`（`ledger_phys_footprint_peak` / `phys_footprint`）与 `malloc_zone_statistics` 实测（每引擎 3 次独立进程取中位数，测量期间保持解码/编码输出存活）。注意对于 `yyjson`，释放中间 `yyjson_doc` / `yyjson_mut_doc` 后 `Retained Malloc` 会立刻回落至最终 Swift 对象大小，而 Darwin `libmalloc` 在无内存压力前会暂存空闲页导致 `Retained Phys` 维持高位；`Peak Phys Delta` 反映 DOM 与 Swift 结构体同时存活时的真实瞬时峰值。
+在隔离的 Release 子进程内通过 Darwin `TASK_VM_INFO`（`ledger_phys_footprint_peak` / `phys_footprint`）与 `malloc_zone_statistics` 实测（每引擎 3 次独立进程取中位数，测量期间保持解码/编码输出存活）。注意对于 `yyjson`，释放中间 `yyjson_doc` / `yyjson_mut_doc` 后 `Retained Malloc` 会立刻回落至最终 Swift 对象大小，而 Darwin `libmalloc` 在无内存压力前会暂存空闲页导致 `Retained Phys` 维持高位；`Peak Phys Delta` 反映 DOM 与 Swift 结构体同时存活时的真实瞬时峰值。同样地，对于 `glaze`，`std::vector` / `std::string` 的 2x 几何扩容会产生瞬时双缓冲峰值（开启 `shrink_to_fit` 可将 `50k` 项最终 `Retained Malloc` 降至 `6.12 MB`，但会带来更高的 `15.13 MB` 重分配瞬时峰值），而 DirectJSON 的 `exactPrescan` 在分配前先完成精确预扫。
 
 #### 解码内存：大数组（`50k` 项，`5.68 MB` JSON）
 
 | 引擎 | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
 | :--- | :---: | :---: | :---: | :---: |
 | **Codable**<br>(`JSONDecoder`) | 25.61 MB | 25.61 MB | 9.86 MB | 50,925 |
-| **yyjson**<br>(`C -> Swift Struct`) | 21.09 MB | 21.09 MB | **6.88 MB** | 50,040 |
+| **yyjson**<br>(`C -> Swift Struct`) | 21.09 MB | 21.09 MB | 6.88 MB | 50,040 |
+| **glaze 9.1.0**<br>(Owned, `shrink_to_fit`) | 15.13 MB | 15.13 MB | **6.12 MB** | 50,141 |
 | **swift-serialization** | 13.05 MB | 13.05 MB | 9.82 MB | 50,040 |
-| **DirectJSON**<br>(Owned, `adaptive`) | **6.95 MB**<br>*(省 3.7x vs Codable / 3.0x vs yyjson)* | 6.95 MB | 7.51 MB | 50,040 |
-| **DirectJSON**<br>(Owned, `exactPrescan`) | **6.95 MB**<br>*(省 3.7x vs Codable / 3.0x vs yyjson)* | 6.95 MB | **6.88 MB** | 50,040 |
-| **DirectJSON**<br>(ZC View, `withDecoded`) | **3.09 MB**<br>*(省 8.3x vs Codable / 6.8x vs yyjson)* | 3.09 MB | 3.69 MB | **3** |
+| **glaze 9.1.0**<br>(Owned, default) | 11.28 MB | 11.28 MB | 7.30 MB | 50,142 |
+| **glaze 9.1.0**<br>(ZeroCopy, `string_view`) | 7.16 MB | 7.16 MB | 4.00 MB | **1** |
+| **DirectJSON**<br>(Owned, `adaptive`) | **6.95 MB**<br>*(省 3.7x vs Codable / 1.6x vs glaze)* | 6.95 MB | 7.51 MB | 50,040 |
+| **DirectJSON**<br>(Owned, `exactPrescan`) | **6.95 MB**<br>*(省 3.7x vs Codable / 1.6x vs glaze)* | 6.95 MB | 6.88 MB | 50,040 |
+| **DirectJSON**<br>(ZC View, `withDecoded`) | **3.09 MB**<br>*(省 8.3x vs Codable / 2.3x vs glaze ZC)* | 3.09 MB | 3.69 MB | **3** |
 | **DirectJSON**<br>(Stream, `forEachElement`) | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
 
 #### 解码内存：稀疏投影（`15k` 项，`7.61 MB` JSON）
 
 | 引擎 | Peak Phys Delta | Retained Phys | Retained Malloc | Live Heap Blocks |
 | :--- | :---: | :---: | :---: | :---: |
-| **yyjson**<br>(`C -> Swift Struct`) | 21.59 MB | 21.59 MB | **1.49 MB** | 15,001 |
+| **yyjson**<br>(`C -> Swift Struct`) | 21.59 MB | 21.59 MB | 1.49 MB | 15,001 |
 | **Codable**<br>(`JSONDecoder`) | 20.91 MB | 20.91 MB | 1.67 MB | 15,001 |
 | **swift-serialization** | 2.34 MB | 2.34 MB | 1.67 MB | 15,001 |
-| **DirectJSON**<br>(Owned, `adaptive`) | **1.55 MB**<br>*(省 13.5x vs Codable / 13.9x vs yyjson)* | 1.55 MB | 1.57 MB | 15,001 |
-| **DirectJSON**<br>(Owned, `exactPrescan`) | **1.55 MB**<br>*(省 13.5x vs Codable / 13.9x vs yyjson)* | 1.55 MB | **1.49 MB** | 15,001 |
-| **DirectJSON**<br>(ZC View, `withDecoded`) | **624.0 KB**<br>*(省 34.3x vs Codable / 35.4x vs yyjson)* | 624.0 KB | 672.2 KB | **3** |
+| **DirectJSON**<br>(Owned, `adaptive`) | 1.55 MB<br>*(省 13.5x vs Codable / 13.9x vs yyjson)* | 1.55 MB | 1.57 MB | 15,001 |
+| **DirectJSON**<br>(Owned, `exactPrescan`) | **1.53 MB**<br>*(省 13.7x vs Codable / 14.1x vs yyjson)* | 1.53 MB | 1.49 MB | 15,001 |
+| **glaze 9.1.0**<br>(Owned, default / `shrink`) | **1.53 MB**<br>*(libc++ 22B SSO)* | 1.53 MB | **768.0 / 704.0 KB** | **1** |
+| **glaze 9.1.0**<br>(ZeroCopy, `string_view`) | 1.31 MB | 1.31 MB | 640.0 KB | **1** |
+| **DirectJSON**<br>(ZC View, `withDecoded`) | **624.0 KB**<br>*(省 34.3x vs Codable / 2.1x vs glaze ZC)* | 624.0 KB | 672.2 KB | **3** |
 | **DirectJSON**<br>(Stream, `forEachElement`) | **16.0 KB** | **16.0 KB** | **0 B** | **0** |
 
 #### 编码内存：大数组（`50k` 项 → `5.68 MB` JSON）
@@ -183,7 +230,8 @@
 | **Codable**<br>(`JSONEncoder`) | 34.30 MB | 17.64 MB |
 | **yyjson**<br>(`Struct -> mut_doc -> Data`) | 21.05 MB | 21.05 MB |
 | **swift-serialization** | 18.33 MB | 18.33 MB |
-| **DirectJSON**<br>(`encode -> Data`) | **5.72 MB**<br>*(省 6.0x vs Codable / 3.7x vs yyjson)* | **5.72 MB** |
+| **glaze 9.1.0**<br>(`write_json`, default / `nulls`) | 9.69 / 9.88 MB | 9.69 / 9.88 MB |
+| **DirectJSON**<br>(`encode -> Data`) | **5.72 MB**<br>*(省 6.0x vs Codable / 1.7x vs glaze)* | **5.72 MB** |
 
 ### 数组预分配策略对比（`adaptive` vs `exactPrescan`）
 
@@ -208,7 +256,7 @@
 
 - **测试集中的标准键序**：`Small Struct`、`Shared-Prefix` 与 `Large Array` 测试集的键顺序与属性声明一致（`Nested Feed` 的 `OrderRecord` 将 `note` 置于 `items` 之前，触发零回溯 `_directJSONResume` 接力）。乱序或带额外空白的输入会走 `_directJSONUnordered` / `_directJSONResume` 直读 `cur` 字节 Trie 状态机。
 - **零拷贝 vs Owned 字符串**：`DirectJSON (ZC Array / Stream)` 使用 `@DirectJSONView` + `JSONStringSlice` + arena 支撑的 `JSONViewArray`（类似 `sonic-rs` 零拷贝借用 `&str`），省去每个字符串的堆分配，并通过 Swift 6.4 原生 `~Escapable` 静态防止切片逃逸。
-- **Swift 小字符串优化（SSO）与测试集特征**：64 位 Swift `String` 将 `<= 15` 字节 ASCII 字符串内联存放，无需 `malloc`，而 Rust `String` 对所有非空字符串均需堆分配。此外测试集使用无转义 ASCII 字符串和 0–4 位小数 `Double`。
+- **跨语言小字符串优化（SSO）与默认校验口径**：在 64 位 macOS 上，libc++ `std::string`（`glaze`，24 B）内联存储最高 **22 字节**（因此 `Shared-Prefix` 的 21 字节 `user_session_id` 以及 `Sparse Projection` 全部 15k 条 `"Catalog Product N"` 字符串在 C++ 下均零堆分配），Swift `String`（16 B）内联最高 **15 字节**，而 Rust `String`（`sonic-rs`）对所有非空字符串均需堆分配。此外，`glaze` 默认 `error_on_missing_keys = false` 不强制校验必填字段缺失（DirectJSON 默认通过存在位掩码强校验），而 `glaze` v9.1.0 默认开启 `validate_utf8 = true`（与 DirectJSON 一致）。测试集使用无转义 ASCII 字符串和 0–4 位小数 `Double`。
 - **小对象编码的栈缓冲**：`estimatedSize <= 1024 B` 时，`withEncodedSpan` 直接在栈上 `withUnsafeTemporaryAllocation` 编码并暴露作用域 `Span<UInt8>`，避免堆 `malloc`/`free`。
 - **编码吞吐字节口径**：编码 `MB/s` 按各编码器自身输出字节数计算；DirectJSON 会为 `nil` 可选值输出显式 `"key":null`（`JSONEncoder` 省略 `nil` 键），因此在含 `nil` 字段的负载上 DirectJSON 输出略多约 10% 字节。
 - **输入缓冲形态**：`DirectJSON` 与 `swift-serialization` 直接从 `RawSpan`（`bytes.span.bytes`）解码，`yyjson` 从 `const char *` + 长度解码，`sonic-rs` 从 `&[u8]` 解码，而 `Foundation.JSONDecoder` 仅接受 `Data`。在极小负载（`Small Struct` 0.21 KB）上，`DirectJSONDecoder.decode(from: Data)` 因 `Data.withUnsafeBytes` 桥接会多约 13 ns（在 KB 级以上负载 `< 0.1%`）。
@@ -230,7 +278,14 @@ swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark
 # 运行隔离进程峰值物理内存基准
 swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark --memory
 
-# 在相同测试集上对比 Rust sonic-rs
+# 导出共享测试集（7 项吞吐 + 2 项内存负载），供 C++ glaze 与 Rust sonic-rs 复用
 swift run --package-path Benchmarks/SwiftBench -c release DirectJSONBenchmark --dump-fixtures Benchmarks/fixtures
+
+# 在相同测试集上对比 C++23 glaze 9.1.0（吞吐 + 隔离进程峰值内存）
+git submodule update --init Benchmarks/GlazeBench/glaze
+make -C Benchmarks/GlazeBench run FIXTURES=../fixtures
+make -C Benchmarks/GlazeBench memory FIXTURES=../fixtures
+
+# 在相同测试集上对比 Rust sonic-rs
 cargo run --manifest-path Benchmarks/SonicRSBench/Cargo.toml --release -- Benchmarks/fixtures
 ```

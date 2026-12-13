@@ -5,5 +5,7 @@ Benchmarks/SwiftBench/.build/
 Benchmarks/SwiftBench/.swiftpm/
 Benchmarks/fixtures/
 Benchmarks/SonicRSBench/target/
+Benchmarks/GlazeBench/build/
+!Benchmarks/GlazeBench/Makefile
 *.xcodeproj
 .DS_Store
