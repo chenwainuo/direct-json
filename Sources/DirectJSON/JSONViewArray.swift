@@ -88,6 +88,7 @@ struct _DirectJSONArena: ~Copyable {
 
 /// 24-byte compile-time lifetime-bound zero-copy array (`~Escapable`, `BitwiseCopyable`) for
 /// `~Escapable` views, backed by the parser's bump arena with zero ARC overhead.
+@frozen
 public struct JSONViewArray<Element: ~Escapable & BitwiseCopyable>: ~Escapable, BitwiseCopyable {
     @usableFromInline
     let base: UnsafeRawPointer?
@@ -160,6 +161,15 @@ public struct JSONViewArray<Element: ~Escapable & BitwiseCopyable>: ~Escapable, 
     }
 }
 
+@usableFromInline
+@inline(never)
+@_lifetime(copy parser)
+func _djDecodeFirstViewElement<Element: DirectJSONViewDecodable & ~Escapable>(
+    from parser: inout _DirectJSONParser
+) throws(DirectJSONError) -> Element {
+    try Element(from: &parser)
+}
+
 extension JSONViewArray: DirectJSONViewDecodable
 where Element: DirectJSONViewDecodable & ~Escapable {
     @inlinable
@@ -187,7 +197,7 @@ where Element: DirectJSONViewDecodable & ~Escapable {
             ptr = parser.core.arenaAllocate(byteCount: cap &* stride, alignment: align)
         } else {
             let elemStart = parser.currentOffset
-            let first = try Element(from: &parser)
+            let first: Element = try _djDecodeFirstViewElement(from: &parser)
             if !(try parser.expectCommaOrArrayEnd()) {
                 ptr = parser.core.arenaAllocate(byteCount: stride, alignment: align)
                 ptr.storeBytes(of: first, as: Element.self)
@@ -203,6 +213,9 @@ where Element: DirectJSONViewDecodable & ~Escapable {
             if parser.nestingDepth == 1 {
                 let est = parser.remainingBytes / firstBytes
                 cap = Swift.min(maxPreallocCount, Swift.max(4, est &+ (est &>> 3) &+ 2))
+            } else if parser.nestingDepth == 2 {
+                let est = parser.remainingBytes / firstBytes
+                cap = Swift.min(maxPreallocCount, Swift.max(8, Swift.min(64, est &+ 2)))
             } else {
                 cap = 8
             }

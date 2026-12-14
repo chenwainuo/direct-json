@@ -55,7 +55,17 @@ extension String: DirectJSONDecodable, DirectJSONEncodable {
     public static var _directJSONStaticSize: Int { 24 }
     @inlinable
     @inline(__always)
-    public var _directJSONEstimatedSize: Int { utf8.count &+ 2 }
+    public var _directJSONEstimatedSize: Int {
+        #if (arch(x86_64) || arch(arm64)) && _endian(little)
+            let (w0, w1) = unsafeBitCast(self, to: (UInt64, UInt64).self)
+            let disc = UInt8(truncatingIfNeeded: w1 &>> 56)
+            if (disc & 0x20) != 0 { return Int(disc & 0x0F) &+ 2 }
+            if (disc & 0x7F) == 0 && (w0 & 0x1000_0000_0000_0000) != 0 {
+                return Int(w0 & 0x0000_FFFF_FFFF_FFFF) &+ 2
+            }
+        #endif
+        return utf8.count &+ 2
+    }
     @inlinable
     @inline(__always)
     public init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {
@@ -325,6 +335,7 @@ extension Decimal: DirectJSONDecodable, DirectJSONEncodable {
                 m /= 10
                 e &+= 1
             }
+            #if canImport(Darwin)
             let m0 = UInt16(truncatingIfNeeded: m)
             let m1 = UInt16(truncatingIfNeeded: m &>> 16)
             let m2 = UInt16(truncatingIfNeeded: m &>> 32)
@@ -338,6 +349,9 @@ extension Decimal: DirectJSONDecodable, DirectJSONEncodable {
                 _reserved: 0,
                 _mantissa: (m0, m1, m2, m3, 0, 0, 0, 0)
             )
+            #else
+            self = Decimal(sign: dec.isNegative ? .minus : .plus, exponent: e, significand: Decimal(m))
+            #endif
             return
         }
         let str = makeStringFromValidUTF8(
@@ -425,15 +439,38 @@ extension Array: DirectJSONViewDecodable where Element: DirectJSONViewDecodable 
         firstElement: Element?
     ) throws(DirectJSONError) -> [Element] {
         var hasMore = false
-        var result = try [Element](capacity: capacity) {
-            (output: inout OutputSpan<Element>) throws(DirectJSONError) in
-            if let firstElement { output.append(firstElement) }
-            while output.freeCapacity > 0 {
-                output.append(try Element(from: &parser))
-                if !(try parser.expectCommaOrArrayEnd()) { return }
+        var caught: DirectJSONError?
+        var result = [Element](unsafeUninitializedCapacity: capacity) { buf, initializedCount in
+            guard let base = buf.baseAddress else {
+                hasMore = true
+                return
             }
-            hasMore = true
+            var dst = base
+            let dstEnd = base.advanced(by: capacity)
+            var count = 0
+            do throws(DirectJSONError) {
+                if let firstElement {
+                    dst.initialize(to: firstElement)
+                    dst = dst.advanced(by: 1)
+                    count = 1
+                }
+                while dst < dstEnd {
+                    dst.initialize(to: try Element(from: &parser))
+                    dst = dst.advanced(by: 1)
+                    count &+= 1
+                    if !(try parser.expectCommaOrArrayEnd()) {
+                        initializedCount = count
+                        return
+                    }
+                }
+                initializedCount = count
+                hasMore = true
+            } catch {
+                initializedCount = count
+                caught = error
+            }
         }
+        if let caught { throw caught }
         if hasMore {
             while true {
                 try result.append(Element(from: &parser))

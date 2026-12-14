@@ -33,6 +33,7 @@ public macro DirectJSONEncodable(keys: DirectJSONKeyStrategy = .useDefaultKeys) 
     member,
     names: named(init(from:)),
     named(init(_directJSONResume:_:_:)),
+    named(init(_directJSONUnordered:)),
     named(_DirectJSONPartial)
 )
 @attached(extension, conformances: DirectJSONViewDecodable, names: arbitrary)
@@ -114,6 +115,7 @@ public struct DirectJSONDecoder: Sendable {
     public struct Configuration: Sendable {
         public var maxDepth: Int
         public var fastSkipUnknownValues: Bool
+        public var skipRestOfObject: Bool
         public var arrayAllocationStrategy: DirectJSONArrayAllocationStrategy
         public var stringInterning: Bool
 
@@ -121,17 +123,33 @@ public struct DirectJSONDecoder: Sendable {
         public init(
             maxDepth: Int = 512,
             fastSkipUnknownValues: Bool = false,
+            skipRestOfObject: Bool = false,
             arrayAllocationStrategy: DirectJSONArrayAllocationStrategy = .adaptive,
             stringInterning: Bool = false
         ) {
             self.maxDepth = maxDepth
             self.fastSkipUnknownValues = fastSkipUnknownValues
+            self.skipRestOfObject = skipRestOfObject
             self.arrayAllocationStrategy = arrayAllocationStrategy
             self.stringInterning = stringInterning
         }
     }
 
-    public var configuration: Configuration
+    public var configuration: Configuration {
+        didSet {
+            _maxDepth32 = Int32(clamping: Swift.max(0, configuration.maxDepth))
+            _flags =
+                (configuration.fastSkipUnknownValues ? 1 : 0)
+                | (configuration.arrayAllocationStrategy == .exactPrescan ? 2 : 0)
+                | (configuration.stringInterning ? 4 : 0)
+                | (configuration.skipRestOfObject ? 8 : 0)
+        }
+    }
+    @usableFromInline
+    var _maxDepth32: Int32
+    @usableFromInline
+    var _flags: UInt8
+
     @inlinable
     public var maxDepth: Int {
         get { configuration.maxDepth }
@@ -139,12 +157,22 @@ public struct DirectJSONDecoder: Sendable {
     }
 
     @inlinable
-    public init(configuration: Configuration = .init()) { self.configuration = configuration }
+    public init(configuration: Configuration = .init()) {
+        self.configuration = configuration
+        self._maxDepth32 = Int32(clamping: Swift.max(0, configuration.maxDepth))
+        self._flags =
+            (configuration.fastSkipUnknownValues ? 1 : 0)
+            | (configuration.arrayAllocationStrategy == .exactPrescan ? 2 : 0)
+            | (configuration.stringInterning ? 4 : 0)
+            | (configuration.skipRestOfObject ? 8 : 0)
+    }
     @inlinable
     public init(maxDepth: Int, fastSkipUnknownValues: Bool = false) {
-        self.configuration = Configuration(
-            maxDepth: maxDepth,
-            fastSkipUnknownValues: fastSkipUnknownValues
+        self.init(
+            configuration: Configuration(
+                maxDepth: maxDepth,
+                fastSkipUnknownValues: fastSkipUnknownValues
+            )
         )
     }
 
@@ -176,24 +204,24 @@ public struct DirectJSONDecoder: Sendable {
         _DirectJSONParser(
             span: span,
             buffer: utf8,
-            maxDepth: configuration.maxDepth,
-            fastSkip: configuration.fastSkipUnknownValues,
-            arrayAllocationStrategy: configuration.arrayAllocationStrategy,
-            stringInterning: configuration.stringInterning
+            maxDepth32: _maxDepth32,
+            flags: _flags
         )
     }
 
     // MARK: Escaping Decode
 
     @inlinable
+    @inline(__always)
     public func decode<T: DirectJSONDecodable>(_ type: T.Type, from bytes: borrowing RawSpan)
         throws(DirectJSONError) -> T
     {
-        try Self.typed {
-            try bytes.withUnsafeBytes { try decode(type, from: $0.bindMemory(to: UInt8.self)) }
+        try bytes.withUnsafeBytes { raw throws(DirectJSONError) in
+            try decode(type, from: raw.bindMemory(to: UInt8.self))
         }
     }
     @inlinable
+    @inline(__always)
     public func decode<T: DirectJSONDecodable>(_ type: T.Type, from data: Data)
         throws(DirectJSONError) -> T
     {
@@ -202,20 +230,25 @@ public struct DirectJSONDecoder: Sendable {
         }
     }
     @inlinable
+    @inline(__always)
     public func decode<T: DirectJSONDecodable>(_ type: T.Type, from string: String)
         throws(DirectJSONError) -> T
     {
-        try Self.typed {
-            try string.utf8Span.span.withUnsafeBytes {
-                try decode(type, from: $0.bindMemory(to: UInt8.self))
-            }
+        try string.utf8Span.span.withUnsafeBytes { raw throws(DirectJSONError) in
+            try decode(type, from: raw.bindMemory(to: UInt8.self))
         }
     }
     @inlinable
+    @inline(__always)
     public func decode<T: DirectJSONDecodable>(_ type: T.Type, from bytes: [UInt8])
         throws(DirectJSONError) -> T
-    { try Self.typed { try bytes.withUnsafeBufferPointer { try decode(type, from: $0) } } }
+    {
+        try bytes.withUnsafeBufferPointer { buf throws(DirectJSONError) in
+            try decode(type, from: buf)
+        }
+    }
     @inlinable
+    @inline(__always)
     public func decode<T: DirectJSONDecodable>(
         _ type: T.Type,
         from utf8: UnsafeBufferPointer<UInt8>
@@ -301,6 +334,7 @@ public struct DirectJSONDecoder: Sendable {
     // MARK: Scoped Zero-Copy View Decode (~Escapable)
 
     @inlinable
+    @inline(__always)
     public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from bytes: borrowing RawSpan,
@@ -331,6 +365,7 @@ public struct DirectJSONDecoder: Sendable {
         }
     }
     @inlinable
+    @inline(__always)
     public func withDecoded<T: DirectJSONViewDecodable & ~Escapable, R>(
         _ type: T.Type,
         from utf8: UnsafeBufferPointer<UInt8>,

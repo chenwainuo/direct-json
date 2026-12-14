@@ -1,5 +1,9 @@
 import BenchFixtures
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import DirectJSON
 import Foundation
 import Serialization
@@ -285,6 +289,7 @@ let sharedPrefixPayload = BenchPayloads.sharedPrefix
 // MARK: - Isolated Subprocess Memory Benchmark (--memory / --mem-probe)
 
 func currentVMStats() -> (phys: UInt64, peak: UInt64) {
+#if canImport(Darwin)
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(
         MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
@@ -296,12 +301,19 @@ func currentVMStats() -> (phys: UInt64, peak: UInt64) {
     }
     precondition(kr == KERN_SUCCESS)
     return (info.phys_footprint, UInt64(max(0, info.ledger_phys_footprint_peak)))
+#else
+    return (0, 0)
+#endif
 }
 
 func currentMallocStats() -> (sizeInUse: Int, blocksInUse: Int) {
+#if canImport(Darwin)
     var stats = malloc_statistics_t()
     malloc_zone_statistics(nil, &stats)
     return (Int(stats.size_in_use), Int(stats.blocks_in_use))
+#else
+    return (0, 0)
+#endif
 }
 
 func runMemoryProbe(workload: String, engine: String, fixturePath: String) throws {
@@ -702,6 +714,264 @@ if let flagIdx = CommandLine.arguments.firstIndex(of: "--dump-fixtures"),
     try BenchPayloads.makeLargeArrayPayload(count: 50_000).write(to: outDir.appendingPathComponent("large_array_50k.json"))
     try BenchPayloads.makeSparsePayload(count: 15_000).write(to: outDir.appendingPathComponent("sparse_15k.json"))
     print("Dumped 9 JSON fixtures to \(outDir.path)")
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--extended") {
+    func runExtendedSuite() throws {
+        let clock = ContinuousClock()
+        print("")
+        print("DirectJSON Extended Suite: Zero-Copy, DirectStr SSO & SkipRest (Release Mode, Parity-Verified)")
+        print(String(repeating: "-", count: 80))
+        print([
+            pad("Workload", width: 34),
+            pad("Payload", width: 10),
+            "DirectJSON",
+        ].joined(separator: " | "))
+        print(String(repeating: "-", count: 80))
+
+        func report(_ name: String, bytes: Int, iters: Int, dur: Duration, showNs: Bool = false) {
+            let ms = durationMs(dur)
+            let totalMB = Double(bytes * iters) / (1024.0 * 1024.0)
+            let mbs = totalMB / (ms / 1000.0)
+            let sizeKB = formatDouble(Double(bytes) / 1024.0, decimals: bytes < 1024 ? 2 : 1)
+            let nsStr = showNs ? " (\(formatDouble((ms * 1e6) / Double(iters), decimals: 1)) ns)" : ""
+            print([
+                pad(name, width: 34),
+                pad("\(sizeKB) KB", width: 10),
+                "\(formatDouble(mbs, decimals: 0)) MB/s\(nsStr)",
+            ].joined(separator: " | "))
+        }
+
+        // 1 & 2. Sparse Projection 1.5k (skip_rest & fast_skip)
+        do {
+            let bytes = Array(sparsePayload)
+            let iters = 300
+            let skipRestDec = DirectJSONDecoder(configuration: .init(fastSkipUnknownValues: true, skipRestOfObject: true))
+            let fastSkipDec = DirectJSONDecoder(configuration: .init(fastSkipUnknownValues: true, skipRestOfObject: false))
+            let ref = try DirectJSONDecoder().decode([SparseItem].self, from: bytes.span.bytes)
+            let expectedSum = checksum(ref)
+            var check1 = 0
+            try skipRestDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { e in
+                if check1 == 0 { check1 = Int(truncatingIfNeeded: e.id) }
+            }
+            var checkCount = 0
+            try skipRestDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { _ in checkCount &+= 1 }
+            precondition(checkCount &+ check1 == expectedSum)
+
+            for _ in 0..<20 {
+                try skipRestDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { _ in }
+                try fastSkipDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { _ in }
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    var cnt = 0
+                    try skipRestDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { elem in
+                        if cnt == 0 { s1 &+= Int(truncatingIfNeeded: elem.id) }
+                        cnt &+= 1
+                    }
+                    s1 &+= cnt
+                }
+            }
+            var s2 = 0
+            let d2 = try clock.measure {
+                for _ in 0..<iters {
+                    var cnt = 0
+                    try fastSkipDec.forEachElement(of: ZeroCopySparseItem.self, from: bytes.span.bytes) { elem in
+                        if cnt == 0 { s2 &+= Int(truncatingIfNeeded: elem.id) }
+                        cnt &+= 1
+                    }
+                    s2 &+= cnt
+                }
+            }
+            precondition(s1 == s2 && s1 == expectedSum &* iters)
+            report("Sparse Proj 1.5k (skip_rest)", bytes: sparsePayload.count, iters: iters, dur: d1)
+            report("Sparse Proj 1.5k (fast_skip)", bytes: sparsePayload.count, iters: iters, dur: d2)
+        }
+
+        // 3 & 4. Shared-Prefix 16k (ZeroCopy & SSO DirectStr)
+        do {
+            let bytes = Array(sharedPrefixPayload)
+            let iters = 200_000
+            let dec = DirectJSONDecoder()
+            let ref = try dec.decode(SharedPrefixMetrics.self, from: bytes.span.bytes)
+            let exp = checksum(ref)
+            let zcCheck = try dec.withDecoded(ZeroCopySharedPrefixMetrics.self, from: bytes.span.bytes) { checksum($0) }
+            let dsCheck = checksum(try dec.decode(DirectStrSharedPrefixMetrics.self, from: bytes.span.bytes))
+            precondition(zcCheck == exp && dsCheck == exp)
+            for _ in 0..<2_000 {
+                _ = try dec.withDecoded(ZeroCopySharedPrefixMetrics.self, from: bytes.span.bytes) { checksum($0) }
+                _ = try dec.decode(DirectStrSharedPrefixMetrics.self, from: bytes.span.bytes)
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    s1 &+= try dec.withDecoded(ZeroCopySharedPrefixMetrics.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            var s2 = 0
+            let d2 = try clock.measure {
+                for _ in 0..<iters {
+                    let v = try dec.decode(DirectStrSharedPrefixMetrics.self, from: bytes.span.bytes)
+                    s2 &+= checksum(v)
+                }
+            }
+            precondition(s1 == s2 && s1 == exp &* iters)
+            report("Shared-Prefix 16k (ZeroCopy)", bytes: sharedPrefixPayload.count, iters: iters, dur: d1, showNs: true)
+            report("Shared-Prefix 16k (SSO DirectStr)", bytes: sharedPrefixPayload.count, iters: iters, dur: d2, showNs: true)
+        }
+
+        // 5 & 8. Large Array 5k (Stream ZC & Vec ZC)
+        do {
+            let bytes = Array(largeArrayPayload)
+            let iters = 300
+            let dec = DirectJSONDecoder()
+            let ref = try dec.decode([OrderItem].self, from: bytes.span.bytes)
+            let exp = checksum(ref)
+            for _ in 0..<20 {
+                try dec.forEachElement(of: ZeroCopyOrderItem.self, from: bytes.span.bytes) { _ in }
+                _ = try dec.withDecoded(JSONViewArray<ZeroCopyOrderItem>.self, from: bytes.span.bytes) { checksum($0) }
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    var cnt = 0
+                    var fq = 0
+                    var ls = 0
+                    try dec.forEachElement(of: ZeroCopyOrderItem.self, from: bytes.span.bytes) { e in
+                        if cnt == 0 { fq = e.quantity }
+                        ls = e.sku.count
+                        cnt &+= 1
+                    }
+                    s1 &+= cnt &+ fq &+ ls
+                }
+            }
+            var s2 = 0
+            let d2 = try clock.measure {
+                for _ in 0..<iters {
+                    s2 &+= try dec.withDecoded(JSONViewArray<ZeroCopyOrderItem>.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            precondition(s1 == s2 && s1 == exp &* iters)
+            report("Large Array 5k (Stream ZC)", bytes: largeArrayPayload.count, iters: iters, dur: d1)
+            report("Large Array 5k (Vec ZeroCopy)", bytes: largeArrayPayload.count, iters: iters, dur: d2)
+        }
+
+        // 6 & 7. Small Struct (ZeroCopy & SSO DirectStr)
+        do {
+            let bytes = Array(smallPayload)
+            let iters = 400_000
+            let dec = DirectJSONDecoder()
+            let ref = try dec.decode(UserProfile.self, from: bytes.span.bytes)
+            let exp = checksum(ref)
+            let zcCheck = try dec.withDecoded(ZeroCopyUserProfile.self, from: bytes.span.bytes) { checksum($0) }
+            let dsCheck = checksum(try dec.decode(DirectStrUserProfile.self, from: bytes.span.bytes))
+            precondition(zcCheck == exp && dsCheck == exp)
+            for _ in 0..<5_000 {
+                _ = try dec.withDecoded(ZeroCopyUserProfile.self, from: bytes.span.bytes) { checksum($0) }
+                _ = try dec.decode(DirectStrUserProfile.self, from: bytes.span.bytes)
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    s1 &+= try dec.withDecoded(ZeroCopyUserProfile.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            var s2 = 0
+            let d2 = try clock.measure {
+                for _ in 0..<iters {
+                    let v = try dec.decode(DirectStrUserProfile.self, from: bytes.span.bytes)
+                    s2 &+= checksum(v)
+                }
+            }
+            precondition(s1 == s2 && s1 == exp &* iters)
+            report("Small Struct (ZeroCopy)", bytes: smallPayload.count, iters: iters, dur: d1, showNs: true)
+            report("Small Struct (SSO DirectStr)", bytes: smallPayload.count, iters: iters, dur: d2, showNs: true)
+        }
+
+        // 9. Pretty Feed (ZeroCopy)
+        do {
+            let data = BenchPayloads.prettyMediumFeed
+            let bytes = Array(data)
+            let iters = 5_000
+            let dec = DirectJSONDecoder()
+            let exp = checksum(try dec.decode(FeedResponse.self, from: bytes.span.bytes))
+            for _ in 0..<100 {
+                _ = try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    s1 &+= try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            precondition(s1 == exp &* iters)
+            report("Pretty Feed (ZeroCopy)", bytes: data.count, iters: iters, dur: d1)
+        }
+
+        // 10 & 11. Nested Feed (ZeroCopy & SSO DirectStr)
+        do {
+            let bytes = Array(mediumFeedPayload)
+            let iters = 5_000
+            let dec = DirectJSONDecoder()
+            let exp = checksum(try dec.decode(FeedResponse.self, from: bytes.span.bytes))
+            for _ in 0..<100 {
+                _ = try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+                _ = try dec.decode(DirectStrFeedResponse.self, from: bytes.span.bytes)
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    s1 &+= try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            var s2 = 0
+            let d2 = try clock.measure {
+                for _ in 0..<iters {
+                    s2 &+= checksum(try dec.decode(DirectStrFeedResponse.self, from: bytes.span.bytes))
+                }
+            }
+            precondition(s1 == s2 && s1 == exp &* iters)
+            report("Nested Feed (ZeroCopy)", bytes: mediumFeedPayload.count, iters: iters, dur: d1)
+            report("Nested Feed (SSO DirectStr)", bytes: mediumFeedPayload.count, iters: iters, dur: d2)
+        }
+
+        // 12. Out-of-Order Feed (ZeroCopy)
+        do {
+            let data = BenchPayloads.reversedMediumFeed
+            let bytes = Array(data)
+            let iters = 5_000
+            let dec = DirectJSONDecoder()
+            let exp = checksum(try dec.decode(FeedResponse.self, from: bytes.span.bytes))
+            for _ in 0..<100 {
+                _ = try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+            }
+            var s1 = 0
+            let d1 = try clock.measure {
+                for _ in 0..<iters {
+                    s1 &+= try dec.withDecoded(ZeroCopyFeedResponse.self, from: bytes.span.bytes) { checksum($0) }
+                }
+            }
+            precondition(s1 == exp &* iters)
+            report("Out-of-Order Feed (ZeroCopy)", bytes: data.count, iters: iters, dur: d1)
+        }
+        print(String(repeating: "-", count: 80))
+    }
+    try runExtendedSuite()
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--yyjson") {
+    try runYYJSONBenchmarkSuite(
+        smallData: smallPayload,
+        sharedData: sharedPrefixPayload,
+        feedData: mediumFeedPayload,
+        largeData: largeArrayPayload,
+        sparseData: sparsePayload,
+        prettyFeedData: BenchPayloads.prettyMediumFeed,
+        reversedFeedData: BenchPayloads.reversedMediumFeed
+    )
     exit(0)
 }
 

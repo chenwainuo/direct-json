@@ -1,6 +1,7 @@
 /// Zero-byte compile-time lifetime witness (`MemoryLayout.size == 0`) binding `~Escapable` views
 /// (`JSONStringSlice`, `RawJSONSlice`, `JSONViewArray`, `@DirectJSONView`) to the decoder's input
 /// buffer without adding a single byte of storage overhead.
+@frozen
 public struct _DirectJSONLifetimeWitness: ~Escapable, BitwiseCopyable {
     @inlinable
     @inline(__always)
@@ -10,6 +11,7 @@ public struct _DirectJSONLifetimeWitness: ~Escapable, BitwiseCopyable {
 
 /// 16-byte compile-time lifetime-bound zero-copy slice (`~Escapable`, `BitwiseCopyable`) referencing
 /// a JSON string directly inside the decoder's input buffer.
+@frozen
 public struct JSONStringSlice: ~Escapable, BitwiseCopyable, DirectJSONViewDecodable,
     DirectJSONEncodable
 {

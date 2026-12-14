@@ -1,3 +1,4 @@
+import CDirectJSONSIMD
 import Foundation
 
 #if canImport(Darwin)
@@ -171,60 +172,19 @@ public struct JSONWriter: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func writeInt64(_ value: Int64) {
-        if value >= 0 {
-            writeUInt64(UInt64(value))
-            return
-        }
         ensureCapacity(21)
-        writeByteUnchecked(0x2D)
-        writeUInt64(0 &- UInt64(bitPattern: value))
+        let start = buffer.advanced(by: count)
+        let end = _djWriteInt64Unchecked(value, to: start)
+        count &+= start.distance(to: end)
     }
 
     @inlinable
     @inline(__always)
     public mutating func writeUInt64(_ value: UInt64) {
-        if value < 10 {
-            writeByte(0x30 &+ UInt8(truncatingIfNeeded: value))
-            return
-        }
-        if value < 100 {
-            ensureCapacity(2)
-            writeTwoDigits(Int(value), to: buffer.advanced(by: count))
-            count &+= 2
-            return
-        }
-        if value < 10_000 {
-            let hi = Int(value / 100)
-            let lo = Int(value &- UInt64(hi) &* 100)
-            if hi >= 10 {
-                ensureCapacity(4)
-                let dst = buffer.advanced(by: count)
-                writeTwoDigits(hi, to: dst)
-                writeTwoDigits(lo, to: dst.advanced(by: 2))
-                count &+= 4
-            } else {
-                ensureCapacity(3)
-                let dst = buffer.advanced(by: count)
-                dst.pointee = 0x30 &+ UInt8(truncatingIfNeeded: hi)
-                writeTwoDigits(lo, to: dst.advanced(by: 1))
-                count &+= 3
-            }
-            return
-        }
-        writeUInt64Slow(value)
-    }
-
-    @usableFromInline
-    @inline(never)
-    mutating func writeUInt64Slow(_ value: UInt64) {
-        let len: Int =
-            value < 100_000_000_000_000_000
-            ? ryuDecimalLength17(value)
-            : (value < 1_000_000_000_000_000_000
-                ? 18 : (value < 10_000_000_000_000_000_000 ? 19 : 20))
-        ensureCapacity(len)
-        writeDecimalDigits(value, length: len, to: buffer.advanced(by: count))
-        count &+= len
+        ensureCapacity(20)
+        let start = buffer.advanced(by: count)
+        let end = _djWriteUInt64Unchecked(value, to: start)
+        count &+= start.distance(to: end)
     }
 
     @inlinable
@@ -243,8 +203,331 @@ public struct JSONWriter: ~Copyable {
 
     @inlinable
     @inline(__always)
+    public mutating func _djBeginUnchecked(_ needed: Int) -> UnsafeMutablePointer<UInt8> {
+        ensureCapacity(needed)
+        return buffer.advanced(by: count)
+    }
+
+    @inlinable
+    @inline(__always)
+    public mutating func _djCommitUnchecked(_ dst: UnsafeMutablePointer<UInt8>) {
+        count = buffer.distance(to: dst)
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djFastStringBytes(_ value: borrowing String) -> Int {
+        #if (arch(x86_64) || arch(arm64)) && _endian(little)
+            let (w0, w1) = unsafeBitCast(value, to: (UInt64, UInt64).self)
+            let disc = UInt8(truncatingIfNeeded: w1 &>> 56)
+            if (disc & 0x20) != 0 { return Int(disc & 0x0F) }
+            if (disc & 0x7F) == 0 && (w0 & 0x1000_0000_0000_0000) != 0 {
+                return Int(w0 & 0x0000_FFFF_FFFF_FFFF)
+            }
+        #endif
+        return value.utf8.count
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djStore2(_ dst: UnsafeMutablePointer<UInt8>, _ offset: Int, _ val: UInt16) {
+        UnsafeMutableRawPointer(dst.advanced(by: offset)).storeBytes(
+            of: val.littleEndian,
+            as: UInt16.self
+        )
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djStore4(_ dst: UnsafeMutablePointer<UInt8>, _ offset: Int, _ val: UInt32) {
+        UnsafeMutableRawPointer(dst.advanced(by: offset)).storeBytes(
+            of: val.littleEndian,
+            as: UInt32.self
+        )
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djStore8(_ dst: UnsafeMutablePointer<UInt8>, _ offset: Int, _ val: UInt64) {
+        UnsafeMutableRawPointer(dst.advanced(by: offset)).storeBytes(
+            of: val.littleEndian,
+            as: UInt64.self
+        )
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djWriteNullUnchecked(_ dst: UnsafeMutablePointer<UInt8>) -> UnsafeMutablePointer<UInt8> {
+        UnsafeMutableRawPointer(dst).storeBytes(
+            of: UInt32(0x6C6C_756E).littleEndian,
+            as: UInt32.self
+        )
+        return dst.advanced(by: 4)
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func _djWriteBoolUnchecked(_ value: Bool, to dst: UnsafeMutablePointer<UInt8>) -> UnsafeMutablePointer<UInt8> {
+        if value {
+            UnsafeMutableRawPointer(dst).storeBytes(
+                of: UInt32(0x6575_7274).littleEndian,
+                as: UInt32.self
+            )
+            return dst.advanced(by: 4)
+        }
+        UnsafeMutableRawPointer(dst).storeBytes(
+            of: UInt32(0x736C_6166).littleEndian,
+            as: UInt32.self
+        )
+        dst[4] = 0x65
+        return dst.advanced(by: 5)
+    }
+
+    @inlinable
+    @inline(__always)
+    public mutating func _djWriteDoubleInto(
+        _ value: Double,
+        dst: inout UnsafeMutablePointer<UInt8>
+    ) throws(DirectJSONError) {
+        guard value.isFinite else {
+            count = buffer.distance(to: dst)
+            throw .nonConformingFloat
+        }
+        dst = _djWriteDoubleUnchecked(value, to: dst)
+    }
+
+    @inlinable
+    @inline(__always)
+    public mutating func _djWriteStringInto(
+        _ value: borrowing String,
+        dst: inout UnsafeMutablePointer<UInt8>,
+        remainingReserve: Int
+    ) {
+        #if (arch(x86_64) || arch(arm64)) && _endian(little)
+            let (w0, w1) = unsafeBitCast(value, to: (UInt64, UInt64).self)
+            let disc = UInt8(truncatingIfNeeded: w1 &>> 56)
+            if (disc & 0x20) != 0 {
+                let len = Int(disc & 0x0F)
+                if len == 0 {
+                    UnsafeMutableRawPointer(dst).storeBytes(
+                        of: UInt16(0x2222).littleEndian,
+                        as: UInt16.self
+                    )
+                    dst = dst.advanced(by: 2)
+                    return
+                }
+                if len <= 8 {
+                    let pad: UInt64 = len == 8 ? 0 : (0x2020_2020_2020_2020 &<< (len &<< 3))
+                    if Self.swarQuoteSpecial64(w0 | pad) == 0 {
+                        dst[0] = 0x22
+                        UnsafeMutableRawPointer(dst.advanced(by: 1)).storeBytes(
+                            of: w0.littleEndian,
+                            as: UInt64.self
+                        )
+                        dst[len &+ 1] = 0x22
+                        dst = dst.advanced(by: len &+ 2)
+                        return
+                    }
+                } else {
+                    let rem = len &- 8
+                    let mask1 = ~UInt64(0) &>> ((8 &- rem) &<< 3)
+                    let pad1: UInt64 = 0x2020_2020_2020_2020 &<< (rem &<< 3)
+                    let v1 = (w1 & mask1) | pad1
+                    if (Self.swarQuoteSpecial64(w0) | Self.swarQuoteSpecial64(v1)) == 0 {
+                        dst[0] = 0x22
+                        UnsafeMutableRawPointer(dst.advanced(by: 1)).storeBytes(
+                            of: w0.littleEndian,
+                            as: UInt64.self
+                        )
+                        UnsafeMutableRawPointer(dst.advanced(by: 9)).storeBytes(
+                            of: w1.littleEndian,
+                            as: UInt64.self
+                        )
+                        dst[len &+ 1] = 0x22
+                        dst = dst.advanced(by: len &+ 2)
+                        return
+                    }
+                }
+                dst = _djWriteSmallStringEscapedInto(w0: w0, w1: w1, len: len, dst: dst, remainingReserve: remainingReserve)
+                return
+            }
+            if (disc & 0x7F) == 0 && (w0 & 0x1000_0000_0000_0000) != 0 {
+                let len = Int(w0 & 0x0000_FFFF_FFFF_FFFF)
+                let start = UnsafePointer<UInt8>(bitPattern: UInt(w1 & 0x00FF_FFFF_FFFF_FFFF) &+ 32)!
+                dst = _djWriteLargeUTF8Into(start: start, len: len, dst: dst, remainingReserve: remainingReserve)
+                _fixLifetime(value)
+                return
+            }
+        #endif
+        dst = _djWriteFallbackStringInto(value, dst: dst, remainingReserve: remainingReserve)
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func _djWriteSmallStringEscapedInto(
+        w0: UInt64,
+        w1: UInt64,
+        len: Int,
+        dst: UnsafeMutablePointer<UInt8>,
+        remainingReserve: Int
+    ) -> UnsafeMutablePointer<UInt8> {
+        count = buffer.distance(to: dst)
+        writeSmallStringEscapedSlow(w0: w0, w1: w1, len: len)
+        if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+        return buffer.advanced(by: count)
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func _djWriteLargeUTF8Into(
+        start: UnsafePointer<UInt8>,
+        len: Int,
+        dst: UnsafeMutablePointer<UInt8>,
+        remainingReserve: Int
+    ) -> UnsafeMutablePointer<UInt8> {
+        dst[0] = 0x22
+        let dptr = dst.advanced(by: 1)
+        if len >= 32 {
+            var p = start
+            var d = dptr
+            let lastStart = start.advanced(by: len &- 32)
+            while p < lastStart {
+                if dj_copy_check_escape32(p, d) != 0 {
+                    count = buffer.distance(to: dst)
+                    writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
+                    if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+                    return buffer.advanced(by: count)
+                }
+                p = p.advanced(by: 32)
+                d = d.advanced(by: 32)
+            }
+            if dj_copy_check_escape32(lastStart, dptr.advanced(by: len &- 32)) == 0 {
+                dptr[len] = 0x22
+                return dptr.advanced(by: len &+ 1)
+            }
+            count = buffer.distance(to: dst)
+            writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
+            if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+            return buffer.advanced(by: count)
+        }
+        if len >= 16 {
+            if dj_copy_check_escape16(start, dptr) == 0
+                && (len == 16
+                    || dj_copy_check_escape16(
+                        start.advanced(by: len &- 16), dptr.advanced(by: len &- 16)) == 0)
+            {
+                dptr[len] = 0x22
+                return dptr.advanced(by: len &+ 1)
+            }
+            count = buffer.distance(to: dst)
+            writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: start, writtenDst: dptr)
+            if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+            return buffer.advanced(by: count)
+        }
+        count = buffer.distance(to: dst)
+        writeQuotedUTF8(UnsafeBufferPointer(start: start, count: len))
+        if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+        return buffer.advanced(by: count)
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func _djWriteFallbackStringInto(
+        _ value: borrowing String,
+        dst: UnsafeMutablePointer<UInt8>,
+        remainingReserve: Int
+    ) -> UnsafeMutablePointer<UInt8> {
+        count = buffer.distance(to: dst)
+        writeString(value)
+        if remainingReserve > 0 { ensureCapacity(remainingReserve) }
+        return buffer.advanced(by: count)
+    }
+
+    @inlinable
+    @inline(__always)
     public mutating func writeString(_ value: borrowing String) {
+        #if (arch(x86_64) || arch(arm64)) && _endian(little)
+            let (w0, w1) = unsafeBitCast(value, to: (UInt64, UInt64).self)
+            let disc = UInt8(truncatingIfNeeded: w1 &>> 56)
+            if (disc & 0x20) != 0 {
+                // Swift 64-bit Small String (0...15 UTF-8 bytes directly in w0, w1)
+                let len = Int(disc & 0x0F)
+                if len == 0 {
+                    ensureCapacity(2)
+                    UnsafeMutableRawPointer(buffer.advanced(by: count)).storeBytes(
+                        of: UInt16(0x2222).littleEndian,
+                        as: UInt16.self
+                    )
+                    count &+= 2
+                    return
+                }
+                if len <= 8 {
+                    let pad: UInt64 = len == 8 ? 0 : (0x2020_2020_2020_2020 &<< (len &<< 3))
+                    if Self.swarQuoteSpecial64(w0 | pad) == 0 {
+                        ensureCapacity(10)
+                        let dst = buffer.advanced(by: count)
+                        dst[0] = 0x22
+                        UnsafeMutableRawPointer(dst.advanced(by: 1)).storeBytes(
+                            of: w0.littleEndian,
+                            as: UInt64.self
+                        )
+                        dst[len &+ 1] = 0x22
+                        count &+= len &+ 2
+                        return
+                    }
+                    writeSmallStringEscapedSlow(w0: w0, w1: w1, len: len)
+                    return
+                }
+                let rem = len &- 8
+                let mask1 = ~UInt64(0) &>> ((8 &- rem) &<< 3)
+                let pad1: UInt64 = 0x2020_2020_2020_2020 &<< (rem &<< 3)
+                let v1 = (w1 & mask1) | pad1
+                if (Self.swarQuoteSpecial64(w0) | Self.swarQuoteSpecial64(v1)) == 0 {
+                    ensureCapacity(18)
+                    let dst = buffer.advanced(by: count)
+                    dst[0] = 0x22
+                    UnsafeMutableRawPointer(dst.advanced(by: 1)).storeBytes(
+                        of: w0.littleEndian,
+                        as: UInt64.self
+                    )
+                    UnsafeMutableRawPointer(dst.advanced(by: 9)).storeBytes(
+                        of: w1.littleEndian,
+                        as: UInt64.self
+                    )
+                    dst[len &+ 1] = 0x22
+                    count &+= len &+ 2
+                    return
+                }
+                writeSmallStringEscapedSlow(w0: w0, w1: w1, len: len)
+                return
+            }
+            if (disc & 0x7F) == 0 && (w0 & 0x1000_0000_0000_0000) != 0 {
+                let len = Int(w0 & 0x0000_FFFF_FFFF_FFFF)
+                let ptr = UnsafePointer<UInt8>(bitPattern: UInt(w1 & 0x00FF_FFFF_FFFF_FFFF) &+ 32)!
+                writeQuotedUTF8(UnsafeBufferPointer(start: ptr, count: len))
+                _fixLifetime(value)
+                return
+            }
+        #endif
         value.utf8Span.span.withUnsafeBytes { writeQuotedUTF8($0.bindMemory(to: UInt8.self)) }
+    }
+
+    @usableFromInline
+    @inline(never)
+    mutating func writeSmallStringEscapedSlow(w0: UInt64, w1: UInt64, len: Int) {
+        var pair = (w0.littleEndian, w1.littleEndian)
+        withUnsafeBytes(of: &pair) { raw in
+            let p = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            ensureCapacity(len &+ 2)
+            buffer.advanced(by: count).pointee = 0x22
+            count &+= 1
+            writeQuotedUTF8EscapedSlow(
+                start: p,
+                len: len,
+                resumeAt: p,
+                writtenDst: buffer.advanced(by: count)
+            )
+        }
     }
 
     @inlinable
@@ -284,29 +567,44 @@ public struct JSONWriter: ~Copyable {
         openDst[0] = 0x22
         let dptr = openDst.advanced(by: 1)
 
-        if len >= 16 {
+        if len >= 32 {
             var p = start
             var d = dptr
-            let lastStart = start.advanced(by: len &- 16)
+            let lastStart = start.advanced(by: len &- 32)
             while p < lastStart {
-                let v = UnsafeRawPointer(p).loadUnaligned(as: SIMD16<UInt8>.self)
-                if !simd16MaskZero(simd16StringSpecialMask(v)) {
+                if dj_copy_check_escape32(p, d) != 0 {
                     writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
                     return
                 }
-                UnsafeMutableRawPointer(d).storeBytes(of: v, as: SIMD16<UInt8>.self)
-                p = p.advanced(by: 16)
-                d = d.advanced(by: 16)
+                p = p.advanced(by: 32)
+                d = d.advanced(by: 32)
             }
-            let vTail = UnsafeRawPointer(lastStart).loadUnaligned(as: SIMD16<UInt8>.self)
-            if !simd16MaskZero(simd16StringSpecialMask(vTail)) {
+            if dj_copy_check_escape32(lastStart, dptr.advanced(by: len &- 32)) != 0 {
                 writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: p, writtenDst: d)
                 return
             }
-            UnsafeMutableRawPointer(dptr.advanced(by: len &- 16)).storeBytes(
-                of: vTail,
-                as: SIMD16<UInt8>.self
-            )
+            dptr[len] = 0x22
+            count &+= len &+ 2
+            return
+        }
+
+        if len >= 16 {
+            if dj_copy_check_escape16(start, dptr) != 0 {
+                writeQuotedUTF8EscapedSlow(start: start, len: len, resumeAt: start, writtenDst: dptr)
+                return
+            }
+            if len > 16
+                && dj_copy_check_escape16(
+                    start.advanced(by: len &- 16), dptr.advanced(by: len &- 16)) != 0
+            {
+                writeQuotedUTF8EscapedSlow(
+                    start: start,
+                    len: len,
+                    resumeAt: start.advanced(by: 16),
+                    writtenDst: dptr.advanced(by: 16)
+                )
+                return
+            }
             dptr[len] = 0x22
             count &+= len &+ 2
             return

@@ -28,8 +28,12 @@ let package = Package(
             ]
         ),
         .target(
+            name: "CDirectJSONSIMD",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "DirectJSON",
-            dependencies: ["DirectJSONMacros"],
+            dependencies: ["DirectJSONMacros", "CDirectJSONSIMD"],
             swiftSettings: [
                 .enableExperimentalFeature("Lifetimes"),
             ]

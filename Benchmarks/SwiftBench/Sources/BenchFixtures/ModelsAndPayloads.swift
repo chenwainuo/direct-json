@@ -218,8 +218,112 @@ public struct InternedLogItem: Codable, Equatable, Sendable {
     }
 }
 
+@frozen
+@DirectJSONView
+public struct ZeroCopyUserProfile: ~Escapable, BitwiseCopyable {
+    public let id: Int64
+    public let username: JSONStringSlice
+    public let displayName: JSONStringSlice
+    public let email: JSONStringSlice?
+    public let followers: Int
+    public let following: Int
+    public let score: Double
+    public let isVerified: Bool
+}
+
+@frozen
+@DirectJSONView
+public struct ZeroCopySharedPrefixMetrics: ~Escapable, BitwiseCopyable {
+    public let user_profile_id: Int64
+    public let user_profile_lv: Int
+    public let user_profile_xp: Int
+    public let user_created_at: Int64
+    public let user_updated_at: Int64
+    public let user_deleted_at: Int64
+    public let user_session_id: JSONStringSlice
+    public let user_country_cd: JSONStringSlice
+    public let metric_value_p50: Double
+    public let metric_value_p90: Double
+    public let metric_value_p95: Double
+    public let metric_value_p99: Double
+    public let metric_count_ok: Int
+    public let metric_count_er: Int
+    public let metric_count_to: Int
+    public let metric_count_rt: Int
+}
+
+// MARK: - SSO DirectStr Owned Models (23-Byte Inline SSO)
+
+@frozen
+@DirectJSON
+public struct DirectStrUserProfile: Equatable, Sendable {
+    public let id: Int64
+    public let username: DirectStr
+    public let displayName: DirectStr
+    public let email: DirectStr?
+    public let followers: Int
+    public let following: Int
+    public let score: Double
+    public let isVerified: Bool
+}
+
+@frozen
+@DirectJSON
+public struct DirectStrSharedPrefixMetrics: Equatable, Sendable {
+    public let user_profile_id: Int64
+    public let user_profile_lv: Int
+    public let user_profile_xp: Int
+    public let user_created_at: Int64
+    public let user_updated_at: Int64
+    public let user_deleted_at: Int64
+    public let user_session_id: DirectStr
+    public let user_country_cd: DirectStr
+    public let metric_value_p50: Double
+    public let metric_value_p90: Double
+    public let metric_value_p95: Double
+    public let metric_value_p99: Double
+    public let metric_count_ok: Int
+    public let metric_count_er: Int
+    public let metric_count_to: Int
+    public let metric_count_rt: Int
+}
+
+@frozen
+@DirectJSON
+public struct DirectStrOrderItem: Equatable, Sendable {
+    public let sku: DirectStr
+    public let name: DirectStr
+    public let quantity: Int
+    public let unitPrice: Double
+    public let discount: Double?
+}
+
+@frozen
+@DirectJSON
+public struct DirectStrOrderRecord: Equatable, Sendable {
+    @JSONKey("order_id")
+    public let orderId: Int64
+    public let status: DirectStr
+    public let totalAmount: Double
+    public let currency: DirectStr
+    public let express: Bool
+    public let items: [DirectStrOrderItem]
+    public let note: DirectStr?
+}
+
+@frozen
+@DirectJSON
+public struct DirectStrFeedResponse: Equatable, Sendable {
+    public let requestId: DirectStr
+    public let timestamp: Int64
+    public let totalCount: Int
+    public let hasMore: Bool
+    public let orders: [DirectStrOrderRecord]
+}
+
 // MARK: - Zero-Copy Slice Models
 
+@frozen
 @DirectJSONView
 public struct ZeroCopyOrderItem: ~Escapable, BitwiseCopyable {
     public let sku: JSONStringSlice
@@ -229,6 +333,7 @@ public struct ZeroCopyOrderItem: ~Escapable, BitwiseCopyable {
     public let discount: Double?
 }
 
+@frozen
 @DirectJSONView
 public struct ZeroCopyOrderRecord: ~Escapable, BitwiseCopyable {
     @JSONKey("order_id")
@@ -241,6 +346,7 @@ public struct ZeroCopyOrderRecord: ~Escapable, BitwiseCopyable {
     public let note: JSONStringSlice?
 }
 
+@frozen
 @DirectJSONView
 public struct ZeroCopyFeedResponse: ~Escapable, BitwiseCopyable {
     public let requestId: JSONStringSlice
@@ -250,6 +356,7 @@ public struct ZeroCopyFeedResponse: ~Escapable, BitwiseCopyable {
     public let orders: JSONViewArray<ZeroCopyOrderRecord>
 }
 
+@frozen
 @DirectJSONView
 public struct ZeroCopySparseItem: ~Escapable, BitwiseCopyable {
     public let id: Int64
@@ -295,6 +402,31 @@ public func checksum(_ items: borrowing JSONViewArray<ZeroCopyOrderItem>) -> Int
     let firstQty = items.count > 0 ? items[0].quantity : 0
     let lastSku = items.count > 0 ? items[items.count - 1].sku.count : 0
     return items.count &+ firstQty &+ lastSku
+}
+
+@inlinable
+public func checksum(_ u: borrowing ZeroCopyUserProfile) -> Int {
+    Int(truncatingIfNeeded: u.id) &+ u.followers &+ u.username.count
+}
+
+@inlinable
+public func checksum(_ m: borrowing ZeroCopySharedPrefixMetrics) -> Int {
+    Int(truncatingIfNeeded: m.user_profile_id) &+ m.metric_count_ok &+ m.user_session_id.count
+}
+
+@inlinable
+public func checksum(_ u: DirectStrUserProfile) -> Int {
+    Int(truncatingIfNeeded: u.id) &+ u.followers &+ u.username.count
+}
+
+@inlinable
+public func checksum(_ m: DirectStrSharedPrefixMetrics) -> Int {
+    Int(truncatingIfNeeded: m.user_profile_id) &+ m.metric_count_ok &+ m.user_session_id.count
+}
+
+@inlinable
+public func checksum(_ f: DirectStrFeedResponse) -> Int {
+    f.orders.count &+ f.totalCount &+ f.requestId.count
 }
 
 @inlinable

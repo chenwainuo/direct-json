@@ -1,0 +1,4 @@
+module CDirectJSONSIMD {
+    header "CDirectJSONSIMD.h"
+    export *
+}

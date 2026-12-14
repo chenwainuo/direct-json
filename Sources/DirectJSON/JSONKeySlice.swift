@@ -1,6 +1,6 @@
 @inlinable
 @inline(__always)
-func _djMatches2(_ ptr: UnsafePointer<UInt8>, _ offset: Int, _ b0: UInt8, _ b1: UInt8) -> Bool {
+public func _djMatches2(_ ptr: UnsafePointer<UInt8>, _ offset: Int, _ b0: UInt8, _ b1: UInt8) -> Bool {
     let expected = UInt16(b0) | (UInt16(b1) &<< 8)
     return UnsafeRawPointer(ptr.advanced(by: offset)).loadUnaligned(as: UInt16.self).littleEndian
         == expected
@@ -8,7 +8,7 @@ func _djMatches2(_ ptr: UnsafePointer<UInt8>, _ offset: Int, _ b0: UInt8, _ b1: 
 
 @inlinable
 @inline(__always)
-func _djMatches4(
+public func _djMatches4(
     _ ptr: UnsafePointer<UInt8>,
     _ offset: Int,
     _ b0: UInt8,
@@ -23,7 +23,7 @@ func _djMatches4(
 
 @inlinable
 @inline(__always)
-func _djMatches8(
+public func _djMatches8(
     _ ptr: UnsafePointer<UInt8>,
     _ offset: Int,
     _ b0: UInt8,

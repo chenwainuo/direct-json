@@ -247,6 +247,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             case "Double": "try parser.parseDouble()"
             case "Float": "try parser.parseFloat()"
             case "String": "try parser.parseString()"
+            case "DirectStr": "try parser.parseDirectStr()"
             case "JSONStringSlice": "try parser.parseStringSlice()"
             case "RawJSONSlice": "try parser.readRawJSONSlice()"
             case "Bool?": "(parser.consumeNullIfPresent() ? nil : try parser.parseBool())"
@@ -255,6 +256,7 @@ public struct DirectJSONMacro: ExtensionMacro {
             case "Double?": "(parser.consumeNullIfPresent() ? nil : try parser.parseDouble())"
             case "Float?": "(parser.consumeNullIfPresent() ? nil : try parser.parseFloat())"
             case "String?": "(parser.consumeNullIfPresent() ? nil : try parser.parseString())"
+            case "DirectStr?": "(parser.consumeNullIfPresent() ? nil : try parser.parseDirectStr())"
             case "JSONStringSlice?":
                 "(parser.consumeNullIfPresent() ? nil : try parser.parseStringSlice())"
             case "RawJSONSlice?":
@@ -274,11 +276,15 @@ public struct DirectJSONMacro: ExtensionMacro {
                 case "Double": return "try writer.writeDouble(\(valueExpr))"
                 case "Float": return "try writer.writeFloat(\(valueExpr))"
                 case "String": return "writer.writeString(\(valueExpr))"
+                case "DirectStr": return "\(valueExpr).encode(to: &writer)"
                 case "JSONStringSlice": return "writer.writeStringSlice(\(valueExpr))"
                 case "RawJSONSlice": return "writer.writeRawJSONSlice(\(valueExpr))"
                 case "String?":
                     return
                         "if let __dj_s = \(valueExpr) { writer.writeString(__dj_s) } else { writer.writeNull() }"
+                case "DirectStr?":
+                    return
+                        "if let __dj_s = \(valueExpr) { __dj_s.encode(to: &writer) } else { writer.writeNull() }"
                 case "Double?":
                     return
                         "if let __dj_d = \(valueExpr) { try writer.writeDouble(__dj_d) } else { writer.writeNull() }"
@@ -320,11 +326,13 @@ public struct DirectJSONMacro: ExtensionMacro {
         let fieldID: Int
         let utf8Bytes: [UInt8]
         let emissionLines: [String]
+        let regEmissionLines: [String]
     }
     private struct CollectedStruct {
         let properties: [PropertyInfo]
         let ignoredOptionalLets: [String]
         let hasInitializedLet: Bool
+        let canBeInlinable: Bool
         let hasError: Bool
     }
 
@@ -420,7 +428,11 @@ public struct DirectJSONMacro: ExtensionMacro {
                 ).joined(separator: "\n\n") : ""
             let enc =
                 mode.includesEncode
-                ? generateStructEncodeMethod(properties: collected.properties, accessPrefix: access)
+                ? generateStructEncodeMethod(
+                    properties: collected.properties,
+                    accessPrefix: access,
+                    canBeInlinable: collected.canBeInlinable
+                )
                 : ""
             return buildExtensions(
                 type: type,
@@ -807,6 +819,8 @@ public struct DirectJSONMacro: ExtensionMacro {
         var ignoredOptionalLets: [String] = []
         var seenKeys: [String: String] = [:]
         var hasInitializedLet = false
+        var allStoredPublic = (accessModifier(for: structDecl.modifiers) == "public ")
+        var hasTransform = false
         var hasError = false
 
         for member in structDecl.memberBlock.members {
@@ -816,10 +830,13 @@ public struct DirectJSONMacro: ExtensionMacro {
                 })
             else { continue }
             let isLet = varDecl.bindingSpecifier.tokenKind == .keyword(.let)
+            let isVarPublic = varDecl.modifiers.contains { $0.name.tokenKind == .keyword(.public) }
             let attrs = extractAttributes(from: varDecl.attributes, in: context)
             if attrs.hasError { hasError = true }
+            if attrs.transformType != nil { hasTransform = true }
 
             for binding in varDecl.bindings where !isComputedProperty(binding) {
+                if !isVarPublic { allStoredPublic = false }
                 let hasInit = binding.initializer != nil
                 guard let ident = binding.pattern.as(IdentifierPatternSyntax.self) else {
                     context.diagnose(
@@ -921,10 +938,17 @@ public struct DirectJSONMacro: ExtensionMacro {
                 )
             }
         }
+        let canBeInlinable =
+            allStoredPublic && !hasError && !hasInitializedLet && ignoredOptionalLets.isEmpty
+            && !hasTransform
+            && properties.allSatisfy {
+                $0.storageKind == .required || $0.storageKind == .optionalNoDefault
+            }
         return CollectedStruct(
             properties: properties,
             ignoredOptionalLets: ignoredOptionalLets,
             hasInitializedLet: hasInitializedLet,
+            canBeInlinable: canBeInlinable,
             hasError: hasError
         )
     }
@@ -977,14 +1001,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                 if usesDirectCur {
                     lines.append("            try parser.prepareKeyStart()")
                 }
-                lines.append("            while true {")
-                emitGeneralObjectLoopBody(
+                emitGeneralObjectLoop(
                     entries: entries,
                     unknownKeys: options.unknownKeys,
-                    indent: "                ",
+                    indent: "            ",
                     into: &lines
                 )
-                lines.append("            }")
             }
             lines.append("        }")
             for ign in collected.ignoredOptionalLets { lines.append("        self.\(ign) = nil") }
@@ -1000,14 +1022,20 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
 
         let useDirectArgs = !isNonEscapable && props.count <= 16
-        let useDedicatedUnordered = useDirectArgs && props.count <= 8
+        let useDedicatedUnordered = props.count <= 8
+        let isLeafStruct = props.allSatisfy {
+            regPtrDecodeExpr($0, ptrVar: "__dj_ptr", endVar: "__dj_end") != nil
+        }
+        let helperAccess = collected.canBeInlinable ? "@usableFromInline internal" : "private"
+        let partialMemberAttr = collected.canBeInlinable ? "@usableFromInline " : ""
         let partialInit =
             isNonEscapable
             ? "_DirectJSONPartial(__dj_witness: parser._witness)" : "_DirectJSONPartial()"
         let bodyIndent = useDirectArgs ? "        " : "            "
+        let syncMissStmt = isLeafStruct ? "try parser._djCommitLeafMiss(__dj_ptr)" : "parser._djCur = __dj_ptr"
 
-        func emitMiss(state: Int, parsedCount: Int, indent: String, into out: inout [String]) {
-            if state == 0 && useDedicatedUnordered {
+        func emitMiss(stateExpr: String, parsedCount: Int, indent: String, into out: inout [String]) {
+            if stateExpr == "0" && useDedicatedUnordered {
                 out.append("\(indent)self = try Self(_directJSONUnordered: &parser)")
                 out.append("\(indent)return")
                 return
@@ -1021,73 +1049,107 @@ public struct DirectJSONMacro: ExtensionMacro {
                     }
                 }
                 out.append(
-                    "\(indent)self = try Self(_directJSONResume: &parser, \(state), \(args.joined(separator: ", ")))"
+                    "\(indent)self = try Self(_directJSONResume: &parser, \(stateExpr), \(args.joined(separator: ", ")))"
                 )
                 out.append("\(indent)return")
             } else {
-                out.append("\(indent)__dj_st = \(state)")
-                if parsedCount == 0 {
-                    out.append("\(indent)__dj_p = \(partialInit)")
-                } else {
-                    out.append("\(indent)var __dj_tmpP = \(partialInit)")
-                    for k in 0..<parsedCount {
-                        out.append("\(indent)__dj_tmpP.v\(k) = __dj_t\(k)")
-                        if props[k].storageKind == .optionalWithDefault {
-                            out.append("\(indent)__dj_tmpP.has\(k) = true")
-                        }
+                out.append("\(indent)__dj_st = \(stateExpr)")
+                out.append("\(indent)__dj_p = \(partialInit)")
+                for k in 0..<parsedCount {
+                    out.append("\(indent)__dj_p.v\(k) = __dj_t\(k)")
+                    if props[k].storageKind == .optionalWithDefault {
+                        out.append("\(indent)__dj_p.has\(k) = true")
                     }
-                    out.append("\(indent)__dj_p = __dj_tmpP")
                 }
                 out.append("\(indent)break __dj_fast")
             }
         }
 
         var initLines: [String] = []
-        if props.count <= 8 { initLines.append("    @inline(__always)") }
+        if collected.canBeInlinable { initLines.append("    @inlinable") }
+        if props.count <= 16 { initLines.append("    @inline(__always)") }
         if isNonEscapable { initLines.append("    @_lifetime(copy parser)") }
         initLines.append(
             "    \(accessPrefix)nonisolated init(from parser: inout _DirectJSONParser) throws(DirectJSONError) {"
         )
-        initLines.append("        try parser.expectObjectStart()")
         if !useDirectArgs {
-            initLines.append("        let __dj_p: _DirectJSONPartial")
+            initLines.append("        var __dj_p: _DirectJSONPartial")
             initLines.append("        let __dj_st: UInt8")
             initLines.append("        __dj_fast: do {")
         }
 
+        initLines.append("\(bodyIndent)var __dj_ptr = parser._djCur")
+        initLines.append("\(bodyIndent)let __dj_end = parser._djEnd")
+
         for (i, p) in props.enumerated() {
-            let litBytes: [UInt8] = [0x22] + p.primaryKeyBytes + [0x22, 0x3A]
-            let cond = swarMatchExpression(
-                bytes: litBytes,
-                byteMethod: "parser.curByte",
-                matchesPrefix: "parser.curMatches"
+            let litLen = p.primaryKeyBytes.count + 3  // '"' + key + '"' + ':'
+            let tailBytes: [UInt8] = p.primaryKeyBytes + [0x22, 0x3A]
+            let cond = swarPtrMatchExpression(
+                bytes: tailBytes,
+                baseOffset: 1,
+                ptrVar: "__dj_ptr"
             )
             if i == 0 {
                 initLines.append(
-                    "\(bodyIndent)guard parser.prepareFirstSpeculativeKey(minLength: \(litBytes.count)) && \(cond) else {"
+                    "\(bodyIndent)if !_DirectJSONParser._djSkipObjStart(&__dj_ptr, end: __dj_end, minLen: \(litLen)) {"
                 )
-                emitMiss(state: 0, parsedCount: 0, indent: bodyIndent + "    ", into: &initLines)
+                initLines.append("\(bodyIndent)    try parser._djEnterObjectAndSkipWS()")
+                emitMiss(stateExpr: "0", parsedCount: 0, indent: bodyIndent + "    ", into: &initLines)
                 initLines.append("\(bodyIndent)}")
+                initLines.append("\(bodyIndent)if !(\(cond)) {")
+                initLines.append("\(bodyIndent)    try parser._djCommitLeafMiss(__dj_ptr)")
+                emitMiss(stateExpr: "0", parsedCount: 0, indent: bodyIndent + "    ", into: &initLines)
+                initLines.append("\(bodyIndent)}")
+                if isLeafStruct {
+                    initLines.append("\(bodyIndent)try parser._djCheckLeafDepth()")
+                } else {
+                    initLines.append("\(bodyIndent)try parser._djEnterObject()")
+                }
             } else {
-                initLines.append("\(bodyIndent)guard parser.consumeCommaIfPresent() else {")
-                emitMiss(state: 1, parsedCount: i, indent: bodyIndent + "    ", into: &initLines)
-                initLines.append("\(bodyIndent)}")
                 initLines.append(
-                    "\(bodyIndent)guard parser.prepareSpeculativeKey(minLength: \(litBytes.count)) && \(cond) else {"
+                    "\(bodyIndent)if !_DirectJSONParser._djSkipCommaQuote(&__dj_ptr, end: __dj_end, minLen: \(litLen)) {"
                 )
-                emitMiss(state: 2, parsedCount: i, indent: bodyIndent + "    ", into: &initLines)
+                initLines.append("\(bodyIndent)    \(syncMissStmt)")
+                initLines.append("\(bodyIndent)    let __dj_ck\(i): UInt8 = parser.consumeCommaIfPresent() ? 2 : 1")
+                emitMiss(
+                    stateExpr: "__dj_ck\(i)",
+                    parsedCount: i,
+                    indent: bodyIndent + "    ",
+                    into: &initLines
+                )
+                initLines.append("\(bodyIndent)}")
+                initLines.append("\(bodyIndent)if !(\(cond)) {")
+                initLines.append("\(bodyIndent)    \(syncMissStmt)")
+                emitMiss(
+                    stateExpr: "2",
+                    parsedCount: i,
+                    indent: bodyIndent + "    ",
+                    into: &initLines
+                )
                 initLines.append("\(bodyIndent)}")
             }
-            initLines.append("\(bodyIndent)parser.advanceCur(by: \(litBytes.count))")
-            for stmt in p.codingStrategy.decodeStatements(
-                targetVar: "__dj_t\(i)",
-                declareLet: true,
-                typeSyntax: p.typeSyntax,
-                isOptional: p.isOptional
-            ) { initLines.append("\(bodyIndent)\(stmt)") }
+            initLines.append("\(bodyIndent)__dj_ptr = __dj_ptr.advanced(by: \(litLen))")
+            initLines.append("\(bodyIndent)_DirectJSONParser._djSkipOptSpace(&__dj_ptr, end: __dj_end)")
+            if let regExpr = regPtrDecodeExpr(p, ptrVar: "__dj_ptr", endVar: "__dj_end") {
+                initLines.append("\(bodyIndent)let __dj_t\(i) = \(regExpr)")
+            } else {
+                initLines.append("\(bodyIndent)parser._djCur = __dj_ptr")
+                for stmt in p.codingStrategy.decodeStatements(
+                    targetVar: "__dj_t\(i)",
+                    declareLet: true,
+                    typeSyntax: p.typeSyntax,
+                    isOptional: p.isOptional
+                ) { initLines.append("\(bodyIndent)\(stmt)") }
+                initLines.append("\(bodyIndent)__dj_ptr = parser._djCur")
+            }
         }
 
-        initLines.append("\(bodyIndent)if parser.consumeObjectEndIfPresent() {")
+        initLines.append("\(bodyIndent)if _DirectJSONParser._djTryCloseObject(&__dj_ptr, end: __dj_end) {")
+        if isLeafStruct {
+            initLines.append("\(bodyIndent)    parser._djCur = __dj_ptr")
+        } else {
+            initLines.append("\(bodyIndent)    parser._djExitObject(__dj_ptr)")
+        }
         for ign in collected.ignoredOptionalLets {
             initLines.append("\(bodyIndent)    self.\(ign) = nil")
         }
@@ -1096,28 +1158,86 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
         initLines.append("\(bodyIndent)    return")
         initLines.append("\(bodyIndent)}")
+        initLines.append("\(bodyIndent)\(syncMissStmt)")
 
-        if useDirectArgs {
-            var allArgs: [String] = []
-            for k in 0..<props.count {
-                allArgs.append("__dj_t\(k)")
-                if props[k].storageKind == .optionalWithDefault { allArgs.append("true") }
-            }
-            initLines.append(
-                "        self = try Self(_directJSONResume: &parser, parser.consumeCommaIfPresent() ? 2 : 1, \(allArgs.joined(separator: ", ")))"
-            )
-        } else {
-            initLines.append("            __dj_st = parser.consumeCommaIfPresent() ? 2 : 1")
-            initLines.append("            var __dj_tmpP = \(partialInit)")
-            for k in 0..<props.count {
-                initLines.append("            __dj_tmpP.v\(k) = __dj_t\(k)")
-                if props[k].storageKind == .optionalWithDefault {
-                    initLines.append("            __dj_tmpP.has\(k) = true")
+        let allSpecKeysValid = props.allSatisfy { p in
+            p.allKeys.allSatisfy { k in k.utf8.allSatisfy { $0 != 0x22 && $0 != 0x5C && $0 >= 0x20 } }
+        }
+        if options.unknownKeys == .ignore && allSpecKeysValid {
+            var knownMask: UInt64 = UInt64(1) << (0x5C - 0x40)
+            for p in props {
+                for k in p.allKeys {
+                    if let b0 = k.utf8.first, b0 >= 0x40 && b0 < 0x80 {
+                        knownMask |= UInt64(1) << (b0 - 0x40)
+                    }
                 }
             }
-            initLines.append("            __dj_p = __dj_tmpP")
-            initLines.append("        }")
-            initLines.append("        self = try Self(_directJSONResume: &parser, __dj_st, __dj_p)")
+            let maskHex = "0x" + String(knownMask, radix: 16, uppercase: true)
+            initLines.append(
+                "\(bodyIndent)let __dj_endSt = try parser.finishObjectOrSkipUnknowns(knownFirstByteMask: \(maskHex))"
+            )
+            initLines.append("\(bodyIndent)if __dj_endSt == 0 {")
+            for ign in collected.ignoredOptionalLets {
+                initLines.append("\(bodyIndent)    self.\(ign) = nil")
+            }
+            for (i, p) in props.enumerated() {
+                initLines.append("\(bodyIndent)    self.\(p.swiftName) = __dj_t\(i)")
+            }
+            initLines.append("\(bodyIndent)    return")
+            initLines.append("\(bodyIndent)}")
+            if useDirectArgs {
+                var allArgs: [String] = []
+                for k in 0..<props.count {
+                    allArgs.append("__dj_t\(k)")
+                    if props[k].storageKind == .optionalWithDefault { allArgs.append("true") }
+                }
+                initLines.append(
+                    "        self = try Self(_directJSONResume: &parser, __dj_endSt, \(allArgs.joined(separator: ", ")))"
+                )
+            } else {
+                initLines.append("            __dj_st = __dj_endSt")
+                initLines.append("            __dj_p = \(partialInit)")
+                for k in 0..<props.count {
+                    initLines.append("            __dj_p.v\(k) = __dj_t\(k)")
+                    if props[k].storageKind == .optionalWithDefault {
+                        initLines.append("            __dj_p.has\(k) = true")
+                    }
+                }
+                initLines.append("        }")
+                initLines.append("        self = try Self(_directJSONResume: &parser, __dj_st, __dj_p)")
+            }
+        } else {
+            initLines.append("\(bodyIndent)if parser.consumeObjectEndIfPresent() {")
+            for ign in collected.ignoredOptionalLets {
+                initLines.append("\(bodyIndent)    self.\(ign) = nil")
+            }
+            for (i, p) in props.enumerated() {
+                initLines.append("\(bodyIndent)    self.\(p.swiftName) = __dj_t\(i)")
+            }
+            initLines.append("\(bodyIndent)    return")
+            initLines.append("\(bodyIndent)}")
+
+            if useDirectArgs {
+                var allArgs: [String] = []
+                for k in 0..<props.count {
+                    allArgs.append("__dj_t\(k)")
+                    if props[k].storageKind == .optionalWithDefault { allArgs.append("true") }
+                }
+                initLines.append(
+                    "        self = try Self(_directJSONResume: &parser, parser.consumeCommaIfPresent() ? 2 : 1, \(allArgs.joined(separator: ", ")))"
+                )
+            } else {
+                initLines.append("            __dj_st = parser.consumeCommaIfPresent() ? 2 : 1")
+                initLines.append("            __dj_p = \(partialInit)")
+                for k in 0..<props.count {
+                    initLines.append("            __dj_p.v\(k) = __dj_t\(k)")
+                    if props[k].storageKind == .optionalWithDefault {
+                        initLines.append("            __dj_p.has\(k) = true")
+                    }
+                }
+                initLines.append("        }")
+                initLines.append("        self = try Self(_directJSONResume: &parser, __dj_st, __dj_p)")
+            }
         }
         initLines.append("    }")
 
@@ -1140,7 +1260,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                 }
             }
             resumeLines.append(
-                "    private nonisolated init(\(params.joined(separator: ", "))) throws(DirectJSONError) {"
+                "    \(helperAccess) nonisolated init(\(params.joined(separator: ", "))) throws(DirectJSONError) {"
             )
             for p in props where p.storageKind != .initializedLet {
                 resumeLines.append("        var __dj_v\(p.index) = __dj_p\(p.index)")
@@ -1152,22 +1272,24 @@ public struct DirectJSONMacro: ExtensionMacro {
             hasPrefix = "__dj_has"
         } else {
             var pLines = [
-                "    private struct _DirectJSONPartial\(isNonEscapable ? ": ~Escapable" : "") {"
+                "    \(helperAccess) struct _DirectJSONPartial\(isNonEscapable ? ": ~Escapable" : "") {"
             ]
             for p in props where p.storageKind != .initializedLet {
                 pLines.append(
-                    "        var v\(p.index): \(p.isOptional ? p.typeSyntax : "(\(p.typeSyntax))?") = nil"
+                    "        \(partialMemberAttr)var v\(p.index): \(p.isOptional ? p.typeSyntax : "(\(p.typeSyntax))?") = nil"
                 )
                 if p.storageKind == .optionalWithDefault {
-                    pLines.append("        var has\(p.index): Bool = false")
+                    pLines.append("        \(partialMemberAttr)var has\(p.index): Bool = false")
                 }
             }
             if isNonEscapable {
-                pLines.append("        let _witness: _DirectJSONLifetimeWitness")
+                pLines.append("        \(partialMemberAttr)let _witness: _DirectJSONLifetimeWitness")
                 pLines.append("        @_lifetime(copy __dj_witness)")
                 pLines.append(
-                    "        init(__dj_witness: _DirectJSONLifetimeWitness) { self._witness = __dj_witness }"
+                    "        \(partialMemberAttr)init(__dj_witness: _DirectJSONLifetimeWitness) { self._witness = __dj_witness }"
                 )
+            } else if collected.canBeInlinable {
+                pLines.append("        @usableFromInline init() {}")
             }
             pLines.append("    }")
             decls.append(pLines.joined(separator: "\n"))
@@ -1175,7 +1297,7 @@ public struct DirectJSONMacro: ExtensionMacro {
                 resumeLines.append("    @_lifetime(copy parser, copy __dj_partial)")
             }
             resumeLines.append(
-                "    private nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_partial: consuming _DirectJSONPartial) throws(DirectJSONError) {"
+                "    \(helperAccess) nonisolated init(_directJSONResume parser: inout _DirectJSONParser, _ __dj_state: UInt8, _ __dj_partial: consuming _DirectJSONPartial) throws(DirectJSONError) {"
             )
             resumeLines.append("        var __dj_p = __dj_partial")
             targetPrefix = "__dj_p.v"
@@ -1198,7 +1320,6 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "            try parser.prepareKeyStart()",
                     "        }",
                     "        if __dj_enterLoop {",
-                    "            while true {",
                 ])
             } else {
                 resumeLines.append(contentsOf: [
@@ -1215,7 +1336,6 @@ public struct DirectJSONMacro: ExtensionMacro {
                     "            try parser.prepareKeyStart()",
                     "        }",
                     "        if __dj_enterLoop {",
-                    "            while true {",
                 ])
             }
         } else {
@@ -1224,16 +1344,15 @@ public struct DirectJSONMacro: ExtensionMacro {
                 "            __dj_enterLoop = !parser.consumeObjectEndAtCurrent()",
                 "        } else if __dj_state == 1 {",
                 "            __dj_enterLoop = try parser.expectCommaOrObjectEnd()", "        }",
-                "        if __dj_enterLoop {", "            while true {",
+                "        if __dj_enterLoop {",
             ])
         }
-        emitGeneralObjectLoopBody(
+        emitGeneralObjectLoop(
             entries: resumeEntries,
             unknownKeys: options.unknownKeys,
-            indent: "                ",
+            indent: "            ",
             into: &resumeLines
         )
-        resumeLines.append("            }")
         resumeLines.append("        }")
         for ign in collected.ignoredOptionalLets { resumeLines.append("        self.\(ign) = nil") }
         emitFinalizeAssignments(
@@ -1247,12 +1366,13 @@ public struct DirectJSONMacro: ExtensionMacro {
         decls.append(resumeLines.joined(separator: "\n"))
 
         // Dedicated zero-argument unordered decoder for `state == 0` misses (pretty / out-of-order payloads):
-        // eliminates Optional stack-arg marshaling and state switching on every object.
+        // eliminates Optional stack-arg marshaling, _DirectJSONPartial, and state switching on every object.
         if useDedicatedUnordered {
-            var uLines: [String] = [
-                "    @inline(never)",
-                "    private nonisolated init(_directJSONUnordered parser: inout _DirectJSONParser) throws(DirectJSONError) {",
-            ]
+            var uLines: [String] = ["    @inline(never)"]
+            if isNonEscapable { uLines.append("    @_lifetime(copy parser)") }
+            uLines.append(
+                "    \(helperAccess) nonisolated init(_directJSONUnordered parser: inout _DirectJSONParser) throws(DirectJSONError) {"
+            )
             for p in props where p.storageKind != .initializedLet {
                 uLines.append(
                     "        var __dj_v\(p.index): \(p.isOptional ? p.typeSyntax : "(\(p.typeSyntax))?") = nil"
@@ -1261,25 +1381,26 @@ public struct DirectJSONMacro: ExtensionMacro {
                     uLines.append("        var __dj_has\(p.index) = false")
                 }
             }
-            if canUseDirectCurTrie(resumeEntries) {
+            let unorderedEntries = makeTrieEntries(
+                properties: props,
+                targetPrefix: "__dj_v",
+                hasPrefix: "__dj_has",
+                guardNilAssign: !isNonEscapable
+            )
+            if canUseDirectCurTrie(unorderedEntries) {
                 uLines.append(contentsOf: [
                     "        if !parser.consumeObjectEndAtCurrent() {",
                     "            try parser.expectQuoteAtCurrent()",
-                    "            while true {",
                 ])
             } else {
-                uLines.append(contentsOf: [
-                    "        if !parser.consumeObjectEndAtCurrent() {",
-                    "            while true {",
-                ])
+                uLines.append("        if !parser.consumeObjectEndAtCurrent() {")
             }
-            emitGeneralObjectLoopBody(
-                entries: resumeEntries,
+            emitGeneralObjectLoop(
+                entries: unorderedEntries,
                 unknownKeys: options.unknownKeys,
-                indent: "                ",
+                indent: "            ",
                 into: &uLines
             )
-            uLines.append("            }")
             uLines.append("        }")
             for ign in collected.ignoredOptionalLets { uLines.append("        self.\(ign) = nil") }
             emitFinalizeAssignments(
@@ -1314,8 +1435,38 @@ public struct DirectJSONMacro: ExtensionMacro {
                         + (p.storageKind == .optionalWithDefault
                             ? ["\(hasPrefix)\(p.index) = true"] : [])
                 }
+            let regLines: [String]
+            if p.storageKind == .initializedLet {
+                regLines = ["parser._djCur = __dj_ptr", "try parser.skipValue()", "__dj_ptr = parser._djCur"]
+            } else if let regExpr = regPtrDecodeExpr(p, ptrVar: "__dj_ptr", endVar: "__dj_end") {
+                let targetVar = "\(targetPrefix)\(p.index)"
+                let needsReleaseGuard =
+                    guardNilAssign
+                    && (p.typeSyntax == "String" || p.typeSyntax == "String?"
+                        || p.typeSyntax == "DirectStr" || p.typeSyntax == "DirectStr?")
+                var rl: [String]
+                if needsReleaseGuard {
+                    rl = [
+                        "let __dj_nv = \(regExpr)",
+                        "if \(targetVar) == nil { \(targetVar) = __dj_nv } else { \(targetVar) = __dj_nv }",
+                    ]
+                } else {
+                    rl = ["\(targetVar) = \(regExpr)"]
+                }
+                if p.storageKind == .optionalWithDefault {
+                    rl.append("\(hasPrefix)\(p.index) = true")
+                }
+                regLines = rl
+            } else {
+                regLines = ["parser._djCur = __dj_ptr"] + lines + ["__dj_ptr = parser._djCur"]
+            }
             return p.allKeys.map {
-                TrieEntry(fieldID: p.index, utf8Bytes: Array($0.utf8), emissionLines: lines)
+                TrieEntry(
+                    fieldID: p.index,
+                    utf8Bytes: Array($0.utf8),
+                    emissionLines: lines,
+                    regEmissionLines: regLines
+                )
             }
         }
     }
@@ -1352,15 +1503,100 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
     }
 
-    private static func generateStructEncodeMethod(properties: [PropertyInfo], accessPrefix: String)
-        -> String
+    private static func emitLiteralStoreLines(
+        bytes: [UInt8],
+        dstVar: String,
+        indent: String,
+        into out: inout [String]
+    ) {
+        let len = bytes.count
+        guard len > 0 else { return }
+        func u16Hex(_ off: Int) -> String {
+            let v = UInt16(bytes[off]) | (UInt16(bytes[off + 1]) << 8)
+            return "0x" + String(v, radix: 16, uppercase: true)
+        }
+        func u32Hex(_ off: Int) -> String {
+            let v =
+                UInt32(bytes[off]) | (UInt32(bytes[off + 1]) << 8)
+                | (UInt32(bytes[off + 2]) << 16) | (UInt32(bytes[off + 3]) << 24)
+            return "0x" + String(v, radix: 16, uppercase: true)
+        }
+        func u64Hex(_ off: Int) -> String {
+            let v =
+                UInt64(bytes[off]) | (UInt64(bytes[off + 1]) << 8)
+                | (UInt64(bytes[off + 2]) << 16) | (UInt64(bytes[off + 3]) << 24)
+                | (UInt64(bytes[off + 4]) << 32) | (UInt64(bytes[off + 5]) << 40)
+                | (UInt64(bytes[off + 6]) << 48) | (UInt64(bytes[off + 7]) << 56)
+            return "0x" + String(v, radix: 16, uppercase: true)
+        }
+        switch len {
+        case 1:
+            out.append("\(indent)\(dstVar)[0] = \(formatByteHex(bytes[0]))")
+        case 2:
+            out.append("\(indent)JSONWriter._djStore2(\(dstVar), 0, \(u16Hex(0)))")
+        case 3:
+            out.append("\(indent)JSONWriter._djStore2(\(dstVar), 0, \(u16Hex(0)))")
+            out.append("\(indent)\(dstVar)[2] = \(formatByteHex(bytes[2]))")
+        case 4:
+            out.append("\(indent)JSONWriter._djStore4(\(dstVar), 0, \(u32Hex(0)))")
+        case 5...7:
+            out.append("\(indent)JSONWriter._djStore4(\(dstVar), 0, \(u32Hex(0)))")
+            out.append("\(indent)JSONWriter._djStore4(\(dstVar), \(len - 4), \(u32Hex(len - 4)))")
+        case 8:
+            out.append("\(indent)JSONWriter._djStore8(\(dstVar), 0, \(u64Hex(0)))")
+        default:
+            var off = 0
+            while off + 8 <= len {
+                out.append("\(indent)JSONWriter._djStore8(\(dstVar), \(off), \(u64Hex(off)))")
+                off += 8
+            }
+            if off < len {
+                let rem = len - off
+                if rem == 1 {
+                    out.append("\(indent)\(dstVar)[\(off)] = \(formatByteHex(bytes[off]))")
+                } else if rem == 2 {
+                    out.append("\(indent)JSONWriter._djStore2(\(dstVar), \(off), \(u16Hex(off)))")
+                } else if rem == 4 {
+                    out.append("\(indent)JSONWriter._djStore4(\(dstVar), \(off), \(u32Hex(off)))")
+                } else {
+                    out.append(
+                        "\(indent)JSONWriter._djStore8(\(dstVar), \(len - 8), \(u64Hex(len - 8)))"
+                    )
+                }
+            }
+        }
+        out.append("\(indent)\(dstVar) = \(dstVar).advanced(by: \(len))")
+    }
+
+    private static func fastEncodeFieldInfo(_ p: PropertyInfo) -> (fixedMax: Int, dynExpr: String?)?
     {
+        guard case .standard = p.codingStrategy else { return nil }
+        switch p.typeSyntax {
+        case "Bool", "Bool?": return (5, nil)
+        case "Int", "Int64", "Int?", "Int64?": return (21, nil)
+        case "UInt64": return (20, nil)
+        case "Double", "Double?": return (26, nil)
+        case "String": return (20, "JSONWriter._djFastStringBytes(self.\(p.swiftName))")
+        case "String?":
+            return (20, "(self.\(p.swiftName).map { JSONWriter._djFastStringBytes($0) } ?? 0)")
+        case "DirectStr": return (26, "self.\(p.swiftName).utf8Count")
+        case "DirectStr?": return (26, "(self.\(p.swiftName)?.utf8Count ?? 0)")
+        default: return nil
+        }
+    }
+
+    private static func generateStructEncodeMethod(
+        properties: [PropertyInfo],
+        accessPrefix: String,
+        canBeInlinable: Bool = false
+    ) -> String {
+        let inlinableLine = canBeInlinable ? "    @inlinable\n" : ""
         if properties.isEmpty {
             return """
-                    @inline(__always)
+                \(inlinableLine)    @inline(__always)
                     \(accessPrefix)nonisolated static var _directJSONStaticSize: Int { 2 }
 
-                    @inline(__always)
+                \(inlinableLine)    @inline(__always)
                     \(accessPrefix)nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {
                         writer.writeStaticBytes("{}")
                     }
@@ -1369,7 +1605,6 @@ public struct DirectJSONMacro: ExtensionMacro {
         var staticFixedBytes = 1
         var staticTerms: [String] = []
         var dynTerms: [String] = []
-        var chunkLines: [String] = []
         for (i, p) in properties.enumerated() {
             let chunk = "\(i == 0 ? "{" : ",")\"\(escapeForJSONString(p.primaryKey))\":"
             staticFixedBytes += chunk.utf8.count
@@ -1387,18 +1622,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                 dynTerms.append("self.\(p.swiftName)._directJSONEstimatedSize")
             case .transform: staticFixedBytes += 32
             }
-            chunkLines.append(
-                "        writer.writeStaticBytes(\"\(escapeForSwiftStringLiteral(chunk))\")"
-            )
-            chunkLines.append(
-                "        \(p.codingStrategy.encodeStatement(valueExpr: "self.\(p.swiftName)", typeSyntax: p.typeSyntax, isOptional: p.isOptional))"
-            )
         }
 
-        var lines: [String] = [
-            "    @inline(__always)",
-            "    \(accessPrefix)nonisolated static var _directJSONStaticSize: Int {",
-        ]
+        var lines: [String] = []
+        if canBeInlinable { lines.append("    @inlinable") }
+        lines.append("    @inline(__always)")
+        lines.append("    \(accessPrefix)nonisolated static var _directJSONStaticSize: Int {")
         if staticTerms.isEmpty {
             lines.append("        \(staticFixedBytes)")
         } else {
@@ -1408,8 +1637,10 @@ public struct DirectJSONMacro: ExtensionMacro {
         }
         lines.append("    }")
         if !dynTerms.isEmpty {
+            lines.append("")
+            if canBeInlinable { lines.append("    @inlinable") }
             lines.append(contentsOf: [
-                "", "    @inline(__always)",
+                "    @inline(__always)",
                 "    \(accessPrefix)nonisolated var _directJSONEstimatedSize: Int {",
                 "        var __dj_size = \(staticFixedBytes)",
             ])
@@ -1417,13 +1648,123 @@ public struct DirectJSONMacro: ExtensionMacro {
             lines.append(contentsOf: ["        return __dj_size", "    }"])
         }
         lines.append("")
-        if properties.count <= 8 { lines.append("    @inline(__always)") }
+        if canBeInlinable { lines.append("    @inlinable") }
+        if properties.count <= 16 { lines.append("    @inline(__always)") }
         lines.append(
             "    \(accessPrefix)nonisolated func encode(to writer: inout JSONWriter) throws(DirectJSONError) {"
         )
-        lines.append("        writer.ensureCapacity(\(staticFixedBytes))")
-        lines.append(contentsOf: chunkLines)
-        lines.append("        writer.writeByte(0x7D)")
+
+        // Compute total upper-bound capacity for all fast fields + all key literals + closing '}'
+        var fastReserveFixed = 1  // closing '}'
+        var fastReserveDyn: [String] = []
+        var hasAnyFastField = false
+        for (i, p) in properties.enumerated() {
+            let chunk = "\(i == 0 ? "{" : ",")\"\(escapeForJSONString(p.primaryKey))\":"
+            fastReserveFixed += chunk.utf8.count
+            if let info = fastEncodeFieldInfo(p) {
+                hasAnyFastField = true
+                fastReserveFixed += info.fixedMax
+                if let d = info.dynExpr { fastReserveDyn.append(d) }
+            }
+        }
+
+        if hasAnyFastField {
+            if fastReserveDyn.isEmpty {
+                lines.append("        let __dj_cap = \(fastReserveFixed)")
+            } else {
+                lines.append("        var __dj_cap = \(fastReserveFixed)")
+                for d in fastReserveDyn {
+                    lines.append("        __dj_cap &+= \(d)")
+                }
+            }
+            lines.append("        var __dj_dst = writer._djBeginUnchecked(__dj_cap)")
+            for (i, p) in properties.enumerated() {
+                let chunk = "\(i == 0 ? "{" : ",")\"\(escapeForJSONString(p.primaryKey))\":"
+                emitLiteralStoreLines(
+                    bytes: Array(chunk.utf8),
+                    dstVar: "__dj_dst",
+                    indent: "        ",
+                    into: &lines
+                )
+                if fastEncodeFieldInfo(p) != nil {
+                    switch p.typeSyntax {
+                    case "Bool":
+                        lines.append(
+                            "        __dj_dst = JSONWriter._djWriteBoolUnchecked(self.\(p.swiftName), to: __dj_dst)"
+                        )
+                    case "Bool?":
+                        lines.append(
+                            "        if let __dj_b = self.\(p.swiftName) { __dj_dst = JSONWriter._djWriteBoolUnchecked(__dj_b, to: __dj_dst) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    case "Int":
+                        lines.append(
+                            "        __dj_dst = _djWriteInt64Unchecked(Int64(self.\(p.swiftName)), to: __dj_dst)"
+                        )
+                    case "Int?":
+                        lines.append(
+                            "        if let __dj_i = self.\(p.swiftName) { __dj_dst = _djWriteInt64Unchecked(Int64(__dj_i), to: __dj_dst) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    case "Int64":
+                        lines.append(
+                            "        __dj_dst = _djWriteInt64Unchecked(self.\(p.swiftName), to: __dj_dst)"
+                        )
+                    case "Int64?":
+                        lines.append(
+                            "        if let __dj_i = self.\(p.swiftName) { __dj_dst = _djWriteInt64Unchecked(__dj_i, to: __dj_dst) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    case "UInt64":
+                        lines.append(
+                            "        __dj_dst = _djWriteUInt64Unchecked(self.\(p.swiftName), to: __dj_dst)"
+                        )
+                    case "Double":
+                        lines.append(
+                            "        try writer._djWriteDoubleInto(self.\(p.swiftName), dst: &__dj_dst)"
+                        )
+                    case "Double?":
+                        lines.append(
+                            "        if let __dj_d = self.\(p.swiftName) { try writer._djWriteDoubleInto(__dj_d, dst: &__dj_dst) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    case "String":
+                        lines.append(
+                            "        writer._djWriteStringInto(self.\(p.swiftName), dst: &__dj_dst, remainingReserve: __dj_cap)"
+                        )
+                    case "String?":
+                        lines.append(
+                            "        if let __dj_s = self.\(p.swiftName) { writer._djWriteStringInto(__dj_s, dst: &__dj_dst, remainingReserve: __dj_cap) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    case "DirectStr":
+                        lines.append(
+                            "        self.\(p.swiftName)._djWriteInto(writer: &writer, dst: &__dj_dst, remainingReserve: __dj_cap)"
+                        )
+                    case "DirectStr?":
+                        lines.append(
+                            "        if let __dj_s = self.\(p.swiftName) { __dj_s._djWriteInto(writer: &writer, dst: &__dj_dst, remainingReserve: __dj_cap) } else { __dj_dst = JSONWriter._djWriteNullUnchecked(__dj_dst) }"
+                        )
+                    default: break
+                    }
+                } else {
+                    lines.append("        writer._djCommitUnchecked(__dj_dst)")
+                    lines.append(
+                        "        \(p.codingStrategy.encodeStatement(valueExpr: "self.\(p.swiftName)", typeSyntax: p.typeSyntax, isOptional: p.isOptional))"
+                    )
+                    lines.append("        __dj_dst = writer._djBeginUnchecked(__dj_cap)")
+                }
+            }
+            lines.append("        __dj_dst[0] = 0x7D")
+            lines.append("        writer._djCommitUnchecked(__dj_dst.advanced(by: 1))")
+        } else {
+            lines.append("        writer.ensureCapacity(\(staticFixedBytes))")
+            for (i, p) in properties.enumerated() {
+                let chunk = "\(i == 0 ? "{" : ",")\"\(escapeForJSONString(p.primaryKey))\":"
+                lines.append(
+                    "        writer.writeStaticBytes(\"\(escapeForSwiftStringLiteral(chunk))\")"
+                )
+                lines.append(
+                    "        \(p.codingStrategy.encodeStatement(valueExpr: "self.\(p.swiftName)", typeSyntax: p.typeSyntax, isOptional: p.isOptional))"
+                )
+            }
+            lines.append("        writer.writeByte(0x7D)")
+        }
         lines.append("    }")
         return lines.joined(separator: "\n")
     }
@@ -1659,7 +2000,8 @@ public struct DirectJSONMacro: ExtensionMacro {
                         TrieEntry(
                             fieldID: ci,
                             utf8Bytes: Array($0.utf8),
-                            emissionLines: ["self = .\(c.caseName)", "return"]
+                            emissionLines: ["self = .\(c.caseName)", "return"],
+                            regEmissionLines: ["self = .\(c.caseName)", "return"]
                         )
                     }
                 }
@@ -1699,7 +2041,8 @@ public struct DirectJSONMacro: ExtensionMacro {
                             TrieEntry(
                                 fieldID: ci,
                                 utf8Bytes: Array($0.utf8),
-                                emissionLines: ["self = .\(c.caseName)", "return"]
+                                emissionLines: ["self = .\(c.caseName)", "return"],
+                                regEmissionLines: ["self = .\(c.caseName)", "return"]
                             )
                         }
                     }
@@ -1747,6 +2090,11 @@ public struct DirectJSONMacro: ExtensionMacro {
                                     ),
                                     emissionLines: [
                                         "__dj_p\(idx) = try (\(p.typeSyntax)).init(from: &parser)"
+                                    ],
+                                    regEmissionLines: [
+                                        "parser._djCur = __dj_ptr",
+                                        "__dj_p\(idx) = try (\(p.typeSyntax)).init(from: &parser)",
+                                        "__dj_ptr = parser._djCur",
                                     ]
                                 )
                             )
@@ -1755,14 +2103,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                         if canUseDirectCurTrie(fEntries) {
                             cLines.append("    try parser.prepareKeyStart()")
                         }
-                        cLines.append("    while true {")
-                        emitGeneralObjectLoopBody(
+                        emitGeneralObjectLoop(
                             entries: fEntries,
                             unknownKeys: options.unknownKeys,
-                            indent: "        ",
+                            indent: "    ",
                             into: &cLines
                         )
-                        cLines.append("    }")
                         cLines.append("}")
                         var args: [String] = []
                         for (idx, p) in params.enumerated() {
@@ -1783,7 +2129,12 @@ public struct DirectJSONMacro: ExtensionMacro {
                         cLines.append("self = .\(c.caseName)(\(args.joined(separator: ", ")))")
                     }
                     return c.allTags.map {
-                        TrieEntry(fieldID: ci, utf8Bytes: Array($0.utf8), emissionLines: cLines)
+                        TrieEntry(
+                            fieldID: ci,
+                            utf8Bytes: Array($0.utf8),
+                            emissionLines: cLines,
+                            regEmissionLines: cLines
+                        )
                     }
                 }
                 emitTrieDispatch(
@@ -1866,34 +2217,37 @@ public struct DirectJSONMacro: ExtensionMacro {
             }
     }
 
-    private static func emitGeneralObjectLoopBody(
+    private static func emitGeneralObjectLoop(
         entries: [TrieEntry],
         unknownKeys: UnknownKeysStrategy,
         indent: String,
         into lines: inout [String]
     ) {
+        let bodyIndent = indent + "    "
         let mismatch =
             unknownKeys == .reject
             ? ["try _DirectJSONRuntime.failUnknownKey(offset: __dj_keyOffset)"]
             : ["try parser.skipValue()"]
         if canUseDirectCurTrie(entries) {
             // Invariant: `parser.cur` already points at the opening `"` (`0x22`).
-            if unknownKeys == .reject {
-                lines.append("\(indent)let __dj_keyOffset = parser.currentOffset")
-            }
-            lines.append("\(indent)var __dj_field = -1")
+            lines.append("\(indent)var __dj_ptr = parser._djCur")
+            lines.append("\(indent)let __dj_end = parser._djEnd")
+            lines.append("\(indent)__dj_loop: while true {")
             let minLenWithQuote = entries.map { $0.utf8Bytes.count + 1 }.min()!
             let rootMinRem = minLenWithQuote + 1
-            lines.append("\(indent)if parser.remainingBytes >= \(rootMinRem) {")
+            lines.append("\(bodyIndent)if __dj_ptr.distance(to: __dj_end) >= \(rootMinRem) {")
             emitDirectCurTrie(
                 entries: entries,
                 checkedOffsets: [],
                 verifiedRem: rootMinRem,
-                indent: indent + "    ",
+                indent: bodyIndent + "    ",
                 into: &lines
             )
-            lines.append("\(indent)}")
-            lines.append("\(indent)if __dj_field < 0 {")
+            lines.append("\(bodyIndent)}")
+            lines.append("\(bodyIndent)parser._djCur = __dj_ptr")
+            if unknownKeys == .reject {
+                lines.append("\(bodyIndent)let __dj_keyOffset = parser.currentOffset")
+            }
             if unknownKeys == .ignore {
                 var knownMask: UInt64 = UInt64(1) << (0x5C - 0x40)
                 for e in entries {
@@ -1903,84 +2257,73 @@ public struct DirectJSONMacro: ExtensionMacro {
                 }
                 let maskHex = "0x" + String(knownMask, radix: 16, uppercase: true)
                 lines.append(
-                    "\(indent)    let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: \(maskHex))"
+                    "\(bodyIndent)let __dj_sr = try parser.skipUnknownFieldsLoop(knownFirstByteMask: \(maskHex))"
                 )
-                lines.append("\(indent)    if __dj_sr == 0 { break }")
-                lines.append("\(indent)    if __dj_sr == 1 { continue }")
-                lines.append("\(indent)    let __dj_key = try parser.readFallbackKeyAndColonSlow()")
-                lines.append("\(indent)    if __dj_key.hasEscape {")
-                let escapedEntries = entries.map {
-                    TrieEntry(
-                        fieldID: $0.fieldID,
-                        utf8Bytes: $0.utf8Bytes,
-                        emissionLines: ["__dj_field = \($0.fieldID)"]
-                    )
-                }
+                lines.append("\(bodyIndent)__dj_ptr = parser._djCur")
+                lines.append("\(bodyIndent)if __dj_sr == 0 { break __dj_loop }")
+                lines.append("\(bodyIndent)if __dj_sr == 1 { continue __dj_loop }")
+                lines.append("\(bodyIndent)let __dj_key = try parser.readFallbackKeyAndColonSlow()")
+                lines.append("\(bodyIndent)if __dj_key.hasEscape {")
+                lines.append("\(bodyIndent)    __dj_esc: do {")
                 emitTrieDispatchSingleExit(
                     keyVar: "__dj_key",
-                    entries: escapedEntries,
-                    breakLabel: nil,
-                    indent: indent + "        ",
+                    entries: entries,
+                    breakLabel: "__dj_esc",
+                    indent: bodyIndent + "        ",
                     into: &lines
                 )
-                lines.append("\(indent)    }")
+                lines.append("\(bodyIndent)        try parser.skipValueSlow()")
+                lines.append("\(bodyIndent)    }")
+                lines.append("\(bodyIndent)} else {")
+                lines.append("\(bodyIndent)    try parser.skipValueSlow()")
+                lines.append("\(bodyIndent)}")
             } else {
-                lines.append("\(indent)    let __dj_key = try parser.skipOrReadEscapedKeyAndColon()")
-                lines.append("\(indent)    if __dj_key.hasEscape {")
-                let escapedEntries = entries.map {
-                    TrieEntry(
-                        fieldID: $0.fieldID,
-                        utf8Bytes: $0.utf8Bytes,
-                        emissionLines: ["__dj_field = \($0.fieldID)"]
-                    )
-                }
+                lines.append("\(bodyIndent)let __dj_key = try parser.skipOrReadEscapedKeyAndColon()")
+                lines.append("\(bodyIndent)if __dj_key.hasEscape {")
+                lines.append("\(bodyIndent)    __dj_esc: do {")
                 emitTrieDispatchSingleExit(
                     keyVar: "__dj_key",
-                    entries: escapedEntries,
-                    breakLabel: nil,
-                    indent: indent + "        ",
+                    entries: entries,
+                    breakLabel: "__dj_esc",
+                    indent: bodyIndent + "        ",
                     into: &lines
                 )
-                lines.append("\(indent)    }")
+                mismatch.forEach { lines.append("\(bodyIndent)        \($0)") }
+                lines.append("\(bodyIndent)    }")
+                lines.append("\(bodyIndent)} else {")
+                mismatch.forEach { lines.append("\(bodyIndent)    \($0)") }
+                lines.append("\(bodyIndent)}")
             }
+            lines.append("\(bodyIndent)let __dj_more = try parser.advanceToNextKeyOrObjectEnd()")
+            lines.append("\(bodyIndent)__dj_ptr = parser._djCur")
+            lines.append("\(bodyIndent)if !__dj_more { break __dj_loop }")
             lines.append("\(indent)}")
-            lines.append("\(indent)switch __dj_field {")
-            var emittedFields: Set<Int> = []
-            for e in entries where emittedFields.insert(e.fieldID).inserted {
-                lines.append("\(indent)case \(e.fieldID):")
-                e.emissionLines.forEach { lines.append("\(indent)    \($0)") }
-            }
-            lines.append("\(indent)default:")
-            if unknownKeys == .ignore {
-                lines.append("\(indent)    try parser.skipValueSlow()")
-            } else {
-                mismatch.forEach { lines.append("\(indent)    \($0)") }
-            }
-            lines.append("\(indent)}")
-            lines.append("\(indent)if !(try parser.advanceToNextKeyOrObjectEnd()) { break }")
+            lines.append("\(indent)parser._djCur = __dj_ptr")
             return
         }
+        lines.append("\(indent)__dj_loop: while true {")
         if unknownKeys == .reject {
-            lines.append("\(indent)parser.skipWhitespace()")
-            lines.append("\(indent)let __dj_keyOffset = parser.currentOffset")
+            lines.append("\(bodyIndent)parser.skipWhitespace()")
+            lines.append("\(bodyIndent)let __dj_keyOffset = parser.currentOffset")
         }
         if entries.isEmpty {
-            lines.append("\(indent)_ = try parser.readKeySliceAndColon()")
-            mismatch.forEach { lines.append("\(indent)\($0)") }
+            lines.append("\(bodyIndent)_ = try parser.readKeySliceAndColon()")
+            mismatch.forEach { lines.append("\(bodyIndent)\($0)") }
         } else {
-            lines.append("\(indent)let __dj_key = try parser.readKeySliceAndColon()")
-            lines.append("\(indent)__dj_match: do {")
+            lines.append("\(bodyIndent)let __dj_key = try parser.readKeySliceAndColon()")
+            lines.append("\(bodyIndent)__dj_match: do {")
             emitTrieDispatchSingleExit(
                 keyVar: "__dj_key",
                 entries: entries,
                 breakLabel: "__dj_match",
-                indent: indent + "    ",
+                indent: bodyIndent + "    ",
                 into: &lines
             )
-            mismatch.forEach { lines.append("\(indent)    \($0)") }
-            lines.append("\(indent)}")
+            mismatch.forEach { lines.append("\(bodyIndent)    \($0)") }
+            lines.append("\(bodyIndent)}")
         }
-        lines.append("\(indent)if !(try parser.expectCommaOrObjectEnd()) { break }")
+        lines.append("\(bodyIndent)if !(try parser.expectCommaOrObjectEnd()) { break __dj_loop }")
+        lines.append("\(indent)}")
     }
 
     private static func emitDirectCurTrie(
@@ -1994,26 +2337,35 @@ public struct DirectJSONMacro: ExtensionMacro {
             let e = entries[0]
             let kwq = e.utf8Bytes + [0x22]
             let needRem = kwq.count + 1
-            let remCond = needRem > verifiedRem ? "parser.remainingBytes >= \(needRem)" : nil
+            let remCond = needRem > verifiedRem ? "__dj_ptr.distance(to: __dj_end) >= \(needRem)" : nil
             let matchCond: String? =
                 checkedOffsets.count == kwq.count
                 ? nil
-                : swarMatchExpression(
+                : swarPtrMatchExpression(
                     bytes: kwq,
                     baseOffset: 1,
-                    byteMethod: "parser.curByte",
-                    matchesPrefix: "parser.curMatches"
+                    ptrVar: "__dj_ptr"
                 )
             let conds = [remCond, matchCond].compactMap { $0 }
             if conds.isEmpty {
-                lines.append("\(indent)try parser.consumeColonAfterKey(offset: \(kwq.count + 1))")
-                lines.append("\(indent)__dj_field = \(e.fieldID)")
+                lines.append(
+                    "\(indent)try parser._djConsumeColon(&__dj_ptr, end: __dj_end, offset: \(kwq.count + 1))"
+                )
+                e.regEmissionLines.forEach { lines.append("\(indent)\($0)") }
+                lines.append(
+                    "\(indent)if !(try parser._djAdvanceNextKeyOrEnd(&__dj_ptr, end: __dj_end)) { break __dj_loop }"
+                )
+                lines.append("\(indent)continue __dj_loop")
             } else {
                 lines.append("\(indent)if \(conds.joined(separator: " && ")) {")
                 lines.append(
-                    "\(indent)    try parser.consumeColonAfterKey(offset: \(kwq.count + 1))"
+                    "\(indent)    try parser._djConsumeColon(&__dj_ptr, end: __dj_end, offset: \(kwq.count + 1))"
                 )
-                lines.append("\(indent)    __dj_field = \(e.fieldID)")
+                e.regEmissionLines.forEach { lines.append("\(indent)    \($0)") }
+                lines.append(
+                    "\(indent)    if !(try parser._djAdvanceNextKeyOrEnd(&__dj_ptr, end: __dj_end)) { break __dj_loop }"
+                )
+                lines.append("\(indent)    continue __dj_loop")
                 lines.append("\(indent)}")
             }
             return
@@ -2024,7 +2376,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         let innerIndent: String
         let nextVerified: Int
         if needRem > verifiedRem {
-            lines.append("\(indent)if parser.remainingBytes >= \(needRem) {")
+            lines.append("\(indent)if __dj_ptr.distance(to: __dj_end) >= \(needRem) {")
             innerIndent = indent + "    "
             nextVerified = needRem
         } else {
@@ -2051,7 +2403,7 @@ public struct DirectJSONMacro: ExtensionMacro {
         let groups = Dictionary(grouping: entries) {
             bestPos < $0.utf8Bytes.count ? $0.utf8Bytes[bestPos] : 0x22
         }
-        lines.append("\(innerIndent)switch parser.curByte(at: \(1 + bestPos)) {")
+        lines.append("\(innerIndent)switch __dj_ptr[\(1 + bestPos)] {")
         let nextChecked = checkedOffsets.union([bestPos])
         for b in groups.keys.sorted() {
             let note = (0x20...0x7E).contains(b) ? " // '\(UnicodeScalar(b))'" : ""
@@ -2237,6 +2589,83 @@ public struct DirectJSONMacro: ExtensionMacro {
         lines.append("\(indent)default:")
         mismatchLines.forEach { lines.append("\(indent)    \($0)") }
         lines.append("\(indent)}")
+    }
+
+    private static func regPtrDecodeExpr(_ p: PropertyInfo, ptrVar: String, endVar: String)
+        -> String?
+    {
+        guard case .standard = p.codingStrategy else { return nil }
+        switch p.typeSyntax {
+        case "Bool": return "try parser._djParseBool(&\(ptrVar), end: \(endVar))"
+        case "Int": return "try parser._djParseInt(&\(ptrVar), end: \(endVar))"
+        case "Int64": return "try parser._djParseInt64(&\(ptrVar), end: \(endVar))"
+        case "Double": return "try parser._djParseDouble(&\(ptrVar), end: \(endVar))"
+        case "String": return "try parser._djParseString(&\(ptrVar), end: \(endVar))"
+        case "DirectStr": return "try parser._djParseDirectStr(&\(ptrVar), end: \(endVar))"
+        case "JSONStringSlice":
+            return "try parser._djParseStringSlice(&\(ptrVar), end: \(endVar))"
+        case "Bool?": return "try parser._djParseOptBool(&\(ptrVar), end: \(endVar))"
+        case "Int?": return "try parser._djParseOptInt(&\(ptrVar), end: \(endVar))"
+        case "Int64?": return "try parser._djParseOptInt64(&\(ptrVar), end: \(endVar))"
+        case "Double?": return "try parser._djParseOptDouble(&\(ptrVar), end: \(endVar))"
+        case "String?": return "try parser._djParseOptString(&\(ptrVar), end: \(endVar))"
+        case "DirectStr?": return "try parser._djParseOptDirectStr(&\(ptrVar), end: \(endVar))"
+        case "JSONStringSlice?":
+            return "try parser._djParseOptStringSlice(&\(ptrVar), end: \(endVar))"
+        default: return nil
+        }
+    }
+
+    private static func swarPtrMatchExpression(
+        bytes: [UInt8],
+        baseOffset: Int = 0,
+        ptrVar: String
+    ) -> String {
+        let len = bytes.count
+        switch len {
+        case 0: return "true"
+        case 1: return "\(ptrVar)[\(baseOffset)] == \(formatByteHex(bytes[0]))"
+        case 2: return "_djMatches2(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<2])))"
+        case 3:
+            return
+                "_djMatches2(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<2]))) && \(ptrVar)[\(baseOffset + 2)] == \(formatByteHex(bytes[2]))"
+        case 4: return "_djMatches4(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<4])))"
+        case 5:
+            return
+                "_djMatches4(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<4]))) && \(ptrVar)[\(baseOffset + 4)] == \(formatByteHex(bytes[4]))"
+        case 6...7:
+            return
+                "_djMatches4(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<4]))) && _djMatches4(\(ptrVar), \(baseOffset + len - 4), \(formatByteList(bytes[(len - 4)..<len])))"
+        case 8: return "_djMatches8(\(ptrVar), \(baseOffset), \(formatByteList(bytes[0..<8])))"
+        default:
+            var parts: [String] = []
+            var off = 0
+            while off + 8 <= len {
+                parts.append(
+                    "_djMatches8(\(ptrVar), \(baseOffset + off), \(formatByteList(bytes[off..<(off + 8)])))"
+                )
+                off += 8
+            }
+            if off < len {
+                let rem = len - off
+                if rem == 1 {
+                    parts.append("\(ptrVar)[\(baseOffset + off)] == \(formatByteHex(bytes[off]))")
+                } else if rem == 2 {
+                    parts.append(
+                        "_djMatches2(\(ptrVar), \(baseOffset + off), \(formatByteList(bytes[off..<len])))"
+                    )
+                } else if rem == 4 {
+                    parts.append(
+                        "_djMatches4(\(ptrVar), \(baseOffset + off), \(formatByteList(bytes[off..<len])))"
+                    )
+                } else {
+                    parts.append(
+                        "_djMatches8(\(ptrVar), \(baseOffset + len - 8), \(formatByteList(bytes[(len - 8)..<len])))"
+                    )
+                }
+            }
+            return parts.joined(separator: " && ")
+        }
     }
 
     private static func swarMatchExpression(
