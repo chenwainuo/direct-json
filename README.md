@@ -13,22 +13,22 @@ Measured on the same **AMD EPYC 9254 (Linux x86_64)** machine in Release mode wi
 - **Rust**: `sonic-rs 0.5.12`, `serde_json 1.0.157` (`RUSTFLAGS="-C target-cpu=native" --release`)
 - **C**: `yyjson 0.13.0` (`-O3`)
 
-### Decode Throughput (vs `sonic-rs`, `serde_json`, and `yyjson` C DOM)
+### Decode Throughput (vs Upstream `direct-json`, `sonic-rs`, `serde_json`, and `yyjson` C DOM)
 
-| Workload | Payload | Swift `direct-json` | vs `sonic-rs` | vs `serde_json` | vs `yyjson` C DOM |
-|---|---:|---:|---:|---:|---:|
-| **Sparse Proj 1.5k (`skip_rest`)** | 775 KB | **11,811 MB/s** | **14.58×** | **12.02×** | **4.74×** |
-| **Sparse Proj 1.5k (`fast_skip`)** | 775 KB | **7,616 MB/s** | **9.40×** | **7.75×** | **3.05×** |
-| **Shared-Prefix 16k (ZeroCopy)** | 0.49 KB | **6,454 MB/s (73.6 ns)** | **7.89×** | **7.68×** | **2.37×** |
-| **Shared-Prefix 16k (SSO `DirectStr`)** | 0.49 KB | **6,068 MB/s (78.3 ns)** | **7.42×** | **7.54×** | **2.23×** |
-| **Large Array 5k (Stream ZC)** | 572 KB | **5,500 MB/s** | **7.57×** | **8.14×** | **2.07×** |
-| **Small Struct (ZeroCopy)** | 0.21 KB | **5,276 MB/s (39.2 ns)** | **8.14×** | **7.79×** | **3.11×** |
-| **Large Array 5k (Vec ZeroCopy)** | 572 KB | **4,689 MB/s** | **6.45×** | **6.94×** | **1.76×** |
-| **Small Struct (SSO `DirectStr`)** | 0.21 KB | **4,497 MB/s (46.0 ns)** | **7.60×** | **6.83×** | **2.65×** |
-| **Pretty Feed (ZeroCopy)** | 24.2 KB | **3,322 MB/s** | **5.21×** | **5.00×** | **1.13×** |
-| **Nested Feed (ZeroCopy)** | 13.8 KB | **3,002 MB/s** | **5.87×** | **6.73×** | **1.28×** |
-| **Out-of-Order Feed (ZeroCopy)** | 13.8 KB | **2,250 MB/s** | **4.44×** | **5.17×** | **1.01×** |
-| **Nested Feed (SSO `DirectStr`)** | 13.8 KB | **1,778 MB/s** | **4.61×** | **5.24×** | — |
+| Workload | Payload | Swift `direct-json` | vs Upstream | vs `sonic-rs` | vs `serde_json` | vs `yyjson` C DOM |
+|---|---:|---:|---:|---:|---:|---:|
+| **Sparse Proj 1.5k (`skip_rest`)** | 775 KB | **11,811 MB/s** | **4.59×** | **14.58×** | **12.02×** | **4.74×** |
+| **Sparse Proj 1.5k (`fast_skip`)** | 775 KB | **7,616 MB/s** | **2.96×** | **9.40×** | **7.75×** | **3.05×** |
+| **Shared-Prefix 16k (ZeroCopy)** | 0.49 KB | **6,454 MB/s (73.6 ns)** | **2.67×** | **7.89×** | **7.68×** | **2.37×** |
+| **Shared-Prefix 16k (SSO `DirectStr`)** | 0.49 KB | **6,068 MB/s (78.3 ns)** | **2.51×** | **7.42×** | **7.54×** | **2.23×** |
+| **Large Array 5k (Stream ZC)** | 572 KB | **5,500 MB/s** | **1.41×** | **7.57×** | **8.14×** | **2.07×** |
+| **Small Struct (ZeroCopy)** | 0.21 KB | **5,276 MB/s (39.2 ns)** | **2.74×** | **8.14×** | **7.79×** | **3.11×** |
+| **Large Array 5k (Vec ZeroCopy)** | 572 KB | **4,689 MB/s** | **1.14×** | **6.45×** | **6.94×** | **1.76×** |
+| **Small Struct (SSO `DirectStr`)** | 0.21 KB | **4,497 MB/s (46.0 ns)** | **2.34×** | **7.60×** | **6.83×** | **2.65×** |
+| **Pretty Feed (ZeroCopy)** | 24.2 KB | **3,322 MB/s** | **1.63×** | **5.21×** | **5.00×** | **1.13×** |
+| **Nested Feed (ZeroCopy)** | 13.8 KB | **3,002 MB/s** | **1.21×** | **5.87×** | **6.73×** | **1.28×** |
+| **Out-of-Order Feed (ZeroCopy)** | 13.8 KB | **2,250 MB/s** | **1.73×** | **4.44×** | **5.17×** | **1.01×** |
+| **Nested Feed (SSO `DirectStr`)** | 13.8 KB | **1,778 MB/s** | **1.22×** | **4.61×** | **5.24×** | — |
 
 ### Owned Decode & Encode vs Upstream `direct-json` and `yyjson 0.13.0`
 
